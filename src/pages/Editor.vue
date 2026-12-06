@@ -17,6 +17,7 @@ import ExpertiseForm from '../components/editor/ExpertiseForm.vue'
 import ExperienceForm from '../components/editor/ExperienceForm.vue'
 import ProjectsForm from '../components/editor/ProjectsForm.vue'
 import StyleForm from '../components/editor/StyleForm.vue'
+import { clearReferral, getReferralCode } from '../modules/ambassadors/referral'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -151,7 +152,7 @@ async function deploy(proof: { promo?: string } = {}, returning = false) {
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ portfolioId: props.id, ...proof }),
+      body: JSON.stringify({ portfolioId: props.id, ...proof, referralCode: getReferralCode() }),
     })
     const body = (await res.json().catch(() => ({}))) as { url?: string; checkoutUrl?: string; error?: string }
     if (body.checkoutUrl) {
@@ -162,6 +163,7 @@ async function deploy(proof: { promo?: string } = {}, returning = false) {
     }
     if (!res.ok || !body.url) throw new Error(body.error || 'La mise en ligne a échoué. Réessayez dans un instant.')
     publishedUrl.value = body.url
+    clearReferral()
   } catch (e) {
     // TypeError : le réseau a coupé avant la réponse du serveur.
     const message = e instanceof TypeError ? 'Connexion interrompue. Vérifiez votre réseau, puis réessayez.' : e instanceof Error ? e.message : String(e)

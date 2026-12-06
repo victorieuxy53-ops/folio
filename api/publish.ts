@@ -33,7 +33,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!user) throw new HttpError(401, 'Session expirée, reconnectez-vous.')
     const userId = user.id
 
-    const body = (await request.json().catch(() => ({}))) as { portfolioId?: unknown; promo?: unknown }
+    const body = (await request.json().catch(() => ({}))) as { portfolioId?: unknown; promo?: unknown; referralCode?: unknown }
     const { data } = await db.from('portfolios').select('*').eq('id', String(body.portfolioId)).eq('user_id', userId).maybeSingle()
     const portfolio = data as PortfolioRow | null
     if (!portfolio) throw new HttpError(404, 'Portfolio introuvable.')
@@ -59,14 +59,33 @@ export async function POST(request: Request): Promise<Response> {
         return Response.json({ checkoutUrl })
       }
       const { transactionId, amount } = payment
-      const { error } = await db.from('payments').insert({ user_id: userId, portfolio_id: portfolio.id, transaction_id: transactionId, amount })
+      const { data: insertedPayment, error } = await db
+        .from('payments')
+        .insert({ user_id: userId, portfolio_id: portfolio.id, transaction_id: transactionId, amount })
+        .select('id')
+        .maybeSingle()
       if (error?.code === '23505') {
         // Déjà enregistré : nouvel essai pour ce portfolio après une interruption (accepté),
         // ou code promo déjà utilisé par ce compte pour un autre portfolio (refusé).
-        const { data: prev } = await db.from('payments').select('portfolio_id').eq('transaction_id', transactionId).maybeSingle()
+        const { data: prev } = await db.from('payments').select('id,portfolio_id').eq('transaction_id', transactionId).maybeSingle()
         if (prev?.portfolio_id !== portfolio.id) throw new HttpError(409, 'Votre compte a déjà reçu un portfolio offert avec un code promo.')
+        if (typeof body.referralCode === 'string' && prev?.id) {
+          await db.rpc('record_ambassador_sale', {
+            p_payment_id: prev.id,
+            p_portfolio_id: portfolio.id,
+            p_user_id: userId,
+            p_referral_code: body.referralCode,
+          })
+        }
       } else if (error) {
         throw new Error(`Paiement non enregistré : ${error.message}`)
+      } else if (typeof body.referralCode === 'string' && insertedPayment?.id) {
+        await db.rpc('record_ambassador_sale', {
+          p_payment_id: insertedPayment.id,
+          p_portfolio_id: portfolio.id,
+          p_user_id: userId,
+          p_referral_code: body.referralCode,
+        })
       }
       const { error: paidError } = await db.from('portfolios').update({ paid: true }).eq('id', portfolio.id)
       if (paidError) throw new Error(`Statut payé non enregistré : ${paidError.message}`)
