@@ -5,6 +5,7 @@ import AppBar from '../../../components/AppBar.vue'
 import Field from '../../../components/Field.vue'
 import { ambassadorService } from '../AmbassadorService'
 import { fcfa, shortDate } from '../../../lib/format'
+import { consumePendingAmbassadorApplication, clearPendingAmbassadorApplication } from '../pendingApplication'
 
 const loading = ref(true)
 const error = ref('')
@@ -21,6 +22,14 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
+    if (consumePendingAmbassadorApplication()) {
+      try {
+        await ambassadorService.apply()
+      } catch (e) {
+        clearPendingAmbassadorApplication()
+        throw e
+      }
+    }
     const data = await ambassadorService.getDashboard()
     ambassador.value = (data as any).ambassador
     stats.value = (data as any).stats

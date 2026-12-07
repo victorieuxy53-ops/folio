@@ -5,6 +5,8 @@ import { LoaderCircle } from '@lucide/vue'
 import { configured, supabase } from '../lib/supabase'
 import Field from '../components/Field.vue'
 import Logo from '../components/Logo.vue'
+import { ambassadorService } from '../modules/ambassadors/AmbassadorService'
+import { clearPendingAmbassadorApplication, markAmbassadorApplicationPending } from '../modules/ambassadors/pendingApplication'
 
 type Mode = 'login' | 'signup' | 'forgot' | 'update'
 const route = useRoute()
@@ -12,6 +14,7 @@ const router = useRouter()
 const queryMode = route.query.mode
 const mode = ref<Mode>(queryMode === 'signup' || queryMode === 'update' || queryMode === 'forgot' ? queryMode : 'login')
 const form = reactive({ name: '', email: '', password: '' })
+const wantsAmbassador = ref(false)
 const busy = ref(false)
 const error = ref('')
 const info = ref('')
@@ -64,8 +67,21 @@ async function submit() {
         options: { data: { full_name: form.name.trim() }, emailRedirectTo: `${location.origin}/app` },
       })
       if (e) throw e
-      if (data.session) await router.replace(next())
-      else info.value = 'Compte créé ! Cliquez sur le lien envoyé à votre adresse e-mail pour l’activer.'
+      if (data.session) {
+        if (wantsAmbassador.value) {
+          markAmbassadorApplicationPending()
+          try {
+            await ambassadorService.apply()
+            clearPendingAmbassadorApplication()
+          } catch {
+            // Conservée localement : réessai automatique à l'ouverture du module Ambassadeurs.
+          }
+        }
+        await router.replace(next())
+      } else {
+        if (wantsAmbassador.value) markAmbassadorApplicationPending()
+        info.value = 'Compte créé ! Cliquez sur le lien envoyé à votre adresse e-mail pour l’activer.'
+      }
     } else if (mode.value === 'forgot') {
       const { error: e } = await supabase.auth.resetPasswordForEmail(form.email, { redirectTo: `${location.origin}/auth?mode=update` })
       if (e) throw e
@@ -99,6 +115,13 @@ async function submit() {
           <Field v-if="mode !== 'update'" label="Adresse e-mail">
             <input v-model="form.email" type="email" required class="input" autocomplete="email" placeholder="vous@exemple.com" />
           </Field>
+          <label v-if="mode === 'signup'" class="flex cursor-pointer items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-sm">
+            <input v-model="wantsAmbassador" type="checkbox" class="mt-0.5 size-4 accent-brand-600" />
+            <span>
+              <strong class="block text-zinc-800">Je souhaite devenir ambassadeur Folio</strong>
+              <span class="mt-0.5 block text-xs text-zinc-500">Ma candidature sera envoyée pour validation après la création du compte.</span>
+            </span>
+          </label>
           <Field v-if="mode !== 'forgot'" :label="mode === 'update' ? 'Nouveau mot de passe' : 'Mot de passe'" :hint="mode === 'login' ? undefined : '8 caractères minimum.'">
             <input
               v-model="form.password"
