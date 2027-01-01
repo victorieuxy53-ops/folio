@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import {
   ArrowLeft, ArrowRight, Briefcase, CircleCheck, Copy, ExternalLink, Eye, FileText, FolderKanban, LoaderCircle,
   Monitor, Palette, Pencil, Rocket, Smartphone, Sparkles, User, X,
@@ -22,7 +22,6 @@ import ResumePreview from '../components/ResumePreview.vue'
 import { isPrimaryAdmin } from '../lib/auth'
 
 const props = defineProps<{ id: string }>()
-const route = useRoute()
 const router = useRouter()
 
 const tabs = [
@@ -45,7 +44,6 @@ const saveState = ref<'saved' | 'saving' | 'error'>('saved')
 // Étape affichée pendant la publication ; '' = rien en cours.
 const stages = {
   publish: ['Mise en ligne de votre portfolio…', 'Environ 20 secondes. Merci de ne pas fermer cette page.'],
-  payment: ['Redirection vers SasPay…', 'Finalisez le paiement sécurisé pour publier votre portfolio.'],
   wait: ['Un instant…', 'Merci de ne pas fermer cette page.'],
 } as const
 const stage = ref<keyof typeof stages | ''>('')
@@ -61,10 +59,6 @@ async function load() {
   row.value = r as PortfolioRow
   data.value = normalize(row.value)
   html.value = render()
-  if (route.query.payment === 'return') {
-    await router.replace(`/app/${props.id}`)
-    void publish(true)
-  }
 }
 load()
 
@@ -138,7 +132,7 @@ async function syncPrivateResumePdf() {
   data.value.content.resume.draftPdfPath = path
 }
 
-async function publish(resumeCheckout = false) {
+async function publish() {
   if (!data.value || !row.value || publishing.value) return
   error.value = ''
   if (!data.value.content.name.trim()) {
@@ -158,10 +152,10 @@ async function publish(resumeCheckout = false) {
     error.value = 'Vos dernières modifications ne sont pas enregistrées. Vérifiez votre connexion, puis réessayez.'
     return
   }
-  await deploy(resumeCheckout)
+  await deploy()
 }
 
-async function deploy(resumeCheckout = false) {
+async function deploy() {
   if (stage.value) return
   stage.value = 'publish'
   error.value = ''
@@ -170,14 +164,9 @@ async function deploy(resumeCheckout = false) {
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ portfolioId: props.id, resumeCheckout }),
+      body: JSON.stringify({ portfolioId: props.id }),
     })
-    const body = (await res.json().catch(() => ({}))) as { url?: string; checkoutUrl?: string; error?: string }
-    if (res.ok && body.checkoutUrl) {
-      stage.value = 'payment'
-      window.location.assign(body.checkoutUrl)
-      return
-    }
+    const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
     if (!res.ok || !body.url) throw new Error(body.error || 'La mise en ligne a échoué. Réessayez dans un instant.')
     publishedUrl.value = body.url
   } catch (e) {
@@ -245,7 +234,7 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
       </button>
       <button type="button" class="btn btn-primary" :disabled="!data || publishing" @click="publish()">
         <Rocket class="size-4" />
-        {{ row?.url ? 'Mettre à jour' : row?.paid || isPrimaryAdmin ? 'Publier' : 'Publier · 2 000 FCFA' }}
+        {{ row?.url ? 'Mettre à jour' : 'Publier gratuitement' }}
       </button>
     </header>
 
@@ -279,7 +268,7 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
             Étape suivante : {{ tabs[tab + 1]?.label }} <ArrowRight class="size-4" />
           </button>
           <button v-else type="button" class="btn btn-primary" :disabled="publishing" @click="publish()">
-            <Rocket class="size-4" /> {{ row?.paid || isPrimaryAdmin ? 'Publier' : 'Publier · 2 000 FCFA' }}
+            <Rocket class="size-4" /> Publier gratuitement
           </button>
         </div>
       </aside>

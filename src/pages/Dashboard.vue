@@ -146,8 +146,7 @@ async function remove(p: PortfolioRow) {
 
 const status = (p: PortfolioRow) =>
   p.url ? { label: 'En ligne', cls: 'bg-emerald-50 text-emerald-700' }
-  : p.paid ? { label: 'Payé · à publier', cls: 'bg-amber-50 text-amber-700' }
-  : { label: isPrimaryAdmin.value ? 'Brouillon' : 'Brouillon · 2 000 FCFA à publier', cls: 'bg-zinc-100 text-zinc-600' }
+  : { label: 'Brouillon', cls: 'bg-zinc-100 text-zinc-600' }
 </script>
 
 <template>
@@ -175,7 +174,7 @@ const status = (p: PortfolioRow) =>
       <div v-else-if="!portfolios.length" class="card px-6 py-14 text-center">
         <span class="mx-auto grid size-14 place-items-center rounded-2xl bg-brand-50 text-brand-600"><Sparkles class="size-7" /></span>
         <h2 class="mt-5 text-xl font-bold">Créez votre premier portfolio</h2>
-        <p class="mx-auto mt-2 max-w-md text-zinc-500">Créez votre portfolio STANDARD et votre CV PDF. La publication coûte 2 000 FCFA en paiement unique.</p>
+        <p class="mx-auto mt-2 max-w-md text-zinc-500">Créez, modifiez et publiez gratuitement votre portfolio STANDARD et votre CV PDF.</p>
         <ol class="mx-auto mt-8 grid max-w-2xl gap-3 text-left sm:grid-cols-3">
           <li v-for="(s, i) in steps" :key="i" class="flex items-center gap-3 rounded-xl bg-zinc-50 p-3 text-sm font-medium">
             <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-brand-600 shadow-sm"><component :is="s.icon" class="size-4" /></span>

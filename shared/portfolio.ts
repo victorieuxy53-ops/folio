@@ -1,7 +1,6 @@
 // Modèle partagé entre l'application (navigateur) et l'API (serveur).
 
 export const BRAND = 'Folio'
-export const PRICE = 2000
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 const frenchDay = (iso: string) => {
