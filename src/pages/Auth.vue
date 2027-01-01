@@ -19,7 +19,7 @@ const info = ref('')
 
 const texts = computed(() => ({
   login: { title: 'Bon retour !', sub: 'Connectez-vous pour gérer vos portfolios.', cta: 'Se connecter' },
-  signup: { title: 'Créez votre compte', sub: 'Gratuit. Vous ne payez qu’au moment de publier.', cta: 'Créer mon compte' },
+  signup: { title: 'Créez votre compte', sub: 'FOLIO STANDARD est gratuit. FOLIO PRO coûte 5 000 FCFA en paiement unique.', cta: 'Créer mon compte' },
   forgot: { title: 'Mot de passe oublié', sub: 'Recevez un lien pour en choisir un nouveau.', cta: 'Envoyer le lien' },
   update: { title: 'Nouveau mot de passe', sub: 'Choisissez votre nouveau mot de passe.', cta: 'Enregistrer' },
 })[mode.value])
