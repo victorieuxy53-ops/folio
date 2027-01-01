@@ -4,7 +4,7 @@ import { ImagePlus, LoaderCircle } from '@lucide/vue'
 import { uploadImage } from '../lib/upload'
 
 const model = defineModel<string>({ required: true })
-defineProps<{ round?: boolean }>()
+defineProps<{ round?: boolean; label?: string }>()
 const busy = ref(false)
 const error = ref('')
 
@@ -38,7 +38,8 @@ async function onFile(e: Event) {
         <input type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" :disabled="busy" @change="onFile" />
       </label>
       <div class="text-sm">
-        <p class="font-medium text-zinc-700">{{ model ? 'Cliquez sur l’image pour la changer' : 'Ajouter une image' }}</p>
+        <p class="font-medium text-zinc-700">{{ label }}</p>
+        <p class="text-zinc-500">{{ model ? 'Cliquez sur l’image pour la changer' : 'Ajouter une image' }}</p>
         <p class="text-zinc-500">JPG, PNG ou WebP</p>
         <button v-if="model" type="button" class="mt-1 font-medium text-red-600 hover:underline" @click="model = ''">Retirer</button>
       </div>

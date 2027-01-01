@@ -33,7 +33,7 @@ async function load() {
   }
 }
 
-async function setStatus(row: any, status: 'active' | 'disabled') {
+async function setStatus(row: any, status: 'active' | 'disabled' | 'rejected') {
   try {
     await ambassadorService.setAmbassadorStatus(row.id, status)
     await load()
@@ -95,10 +95,18 @@ onMounted(() => {
           <h2 class="border-b border-zinc-100 px-5 py-4 font-bold">Ambassadeurs</h2>
           <p v-if="!ambassadors.length" class="p-5 text-sm text-zinc-500">Aucun ambassadeur.</p>
           <div v-for="row in ambassadors" :key="row.id" class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-5 py-4">
-            <div><p class="font-medium">{{ row.profiles?.full_name || row.profiles?.email || row.user_id }}</p><p class="text-xs text-zinc-500">{{ row.code }} · {{ row.status }}</p></div>
-            <div class="flex gap-2">
-              <button v-if="row.status !== 'active'" class="btn btn-primary" @click="setStatus(row, 'active')">Activer</button>
-              <button v-if="row.status !== 'disabled'" class="btn btn-outline" @click="setStatus(row, 'disabled')">Désactiver</button>
+            <div>
+              <p class="font-medium">{{ row.profiles?.full_name || row.profiles?.email || row.user_id }}</p>
+              <p class="text-xs text-zinc-500">{{ row.code }} · {{ row.status }}</p>
+              <p v-if="row.status === 'active' && row.affiliate_link" class="mt-1 break-all text-xs text-zinc-500">Lien : {{ row.affiliate_link }}</p>
+              <p v-if="row.stats" class="mt-1 text-xs text-zinc-500">
+                {{ row.stats.visitors }} visiteurs · {{ row.stats.signups }} inscriptions · {{ row.stats.paidCustomers }} clients payants · {{ row.stats.conversionRate }} % conversion
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button v-if="row.status !== 'active'" class="btn btn-primary" @click="setStatus(row, 'active')">Accepter</button>
+              <button v-if="row.status === 'pending'" class="btn btn-danger" @click="setStatus(row, 'rejected')">Refuser</button>
+              <button v-if="row.status !== 'disabled' && row.status !== 'rejected'" class="btn btn-outline" @click="setStatus(row, 'disabled')">Désactiver</button>
             </div>
           </div>
         </section>

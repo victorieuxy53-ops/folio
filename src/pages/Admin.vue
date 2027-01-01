@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { ExternalLink, FilePlus, LoaderCircle, RefreshCw, Rocket, Search, ShieldX, TicketPercent, TriangleAlert, UserPlus, Wallet } from '@lucide/vue'
 import type { PortfolioRow, Profile } from '../../shared/portfolio'
-import { isAdmin, session } from '../lib/auth'
+import { isPrimaryAdmin, session } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { dateTime, fcfa, host, num, shortDate } from '../lib/format'
 import AppBar from '../components/AppBar.vue'
@@ -132,12 +132,12 @@ const shownEvents = computed(() => (tab.value === 0 ? events.value.slice(0, 10) 
 <template>
   <div class="min-h-dvh">
     <AppBar />
-    <div v-if="!isAdmin" class="grid place-items-center px-4 py-16">
+    <div v-if="!isPrimaryAdmin" class="grid place-items-center px-4 py-16">
       <div class="card w-full max-w-sm space-y-4 p-6 text-center sm:p-8">
         <span class="mx-auto grid size-11 place-items-center rounded-xl bg-zinc-100 text-zinc-600"><ShieldX class="size-5" /></span>
         <h1 class="text-xl font-bold">Accès réservé</h1>
         <p class="text-sm text-zinc-500">
-          Le compte <strong class="break-all text-zinc-700">{{ session?.user.email }}</strong> n’est pas administrateur de Folio.
+          Le compte <strong class="break-all text-zinc-700">{{ session?.user.email }}</strong> n’est pas l’administrateur principal vérifié de Folio.
         </p>
         <RouterLink to="/app" class="btn btn-outline w-full">Retour à mes portfolios</RouterLink>
       </div>

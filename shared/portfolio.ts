@@ -70,6 +70,27 @@ export const SOCIALS = {
 export type SocialId = keyof typeof SOCIALS
 
 export interface Experience { role: string; org: string; period: string; text: string }
+export interface ResumeEntry { organization: string; title: string; startDate: string; endDate: string; location: string; description: string; achievements: string[] }
+export interface Language { name: string; level: string }
+export interface ResumeProject { title: string; organization: string; period: string; description: string; url: string }
+export interface ResumeData {
+  careerObjective: string
+  domain: string
+  experiences: ResumeEntry[]
+  education: ResumeEntry[]
+  technicalSkills: string[]
+  softSkills: string[]
+  tools: string[]
+  languages: Language[]
+  certifications: string[]
+  projects: ResumeProject[]
+  achievements: string[]
+  volunteer: string[]
+  references: string[]
+  public: boolean
+  draftPdfPath: string
+  publicPdfUrl: string
+}
 export interface Project { title: string; category: string; text: string; image: string; url: string }
 export interface Stat { value: string; label: string }
 export interface Service { title: string; text: string }
@@ -97,6 +118,8 @@ export interface Content {
   projects: Project[]
   /** Avis clients : adresses de captures d'écran (messages WhatsApp, e-mails…). */
   reviews: string[]
+  /** Données communes du CV Harvard. Les champs de profil sont déjà portés par Content. */
+  resume: ResumeData
 }
 
 export interface Theme { bg: string; text: string; accent: string; font: FontId }
@@ -117,7 +140,15 @@ export interface PortfolioRow {
   updated_at: string
 }
 
-export interface Profile { id: string; email: string; full_name: string; role: 'user' | 'admin'; created_at: string }
+export interface Profile {
+  id: string
+  email: string
+  full_name: string
+  role: 'user' | 'admin'
+  plan?: 'standard' | 'pro'
+  is_primary_admin?: boolean
+  created_at: string
+}
 
 export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
 export const isValidSlug = (s: string) => SLUG_RE.test(s) && s.length >= 3 && s.length <= 32
@@ -127,6 +158,13 @@ export const slugify = (s: string) =>
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '')
 
 export const emptyExperience = (): Experience => ({ role: '', org: '', period: '', text: '' })
+export const emptyResumeEntry = (): ResumeEntry => ({ organization: '', title: '', startDate: '', endDate: '', location: '', description: '', achievements: [''] })
+export const emptyResumeProject = (): ResumeProject => ({ title: '', organization: '', period: '', description: '', url: '' })
+export const emptyResume = (): ResumeData => ({
+  careerObjective: '', domain: '', experiences: [], education: [], technicalSkills: [], softSkills: [], tools: [],
+  languages: [], certifications: [], projects: [], achievements: [], volunteer: [], references: [], public: false,
+  draftPdfPath: '', publicPdfUrl: '',
+})
 export const emptyProject = (): Project => ({ title: '', category: '', text: '', image: '', url: '' })
 export const emptyStat = (): Stat => ({ value: '', label: '' })
 export const emptyService = (): Service => ({ title: '', text: '' })
@@ -145,6 +183,10 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 const list = <T>(v: unknown, map: (o: Record<string, unknown>) => T): T[] => (Array.isArray(v) ? v.map((x) => map(obj(x))) : [])
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [])
 const experience = (e: Record<string, unknown>): Experience => ({ role: str(e.role), org: str(e.org), period: str(e.period), text: str(e.text) })
+const resumeEntry = (e: Record<string, unknown>): ResumeEntry => ({
+  organization: str(e.organization), title: str(e.title), startDate: str(e.startDate), endDate: str(e.endDate),
+  location: str(e.location), description: str(e.description), achievements: strings(e.achievements),
+})
 
 /** Remet n'importe quelle donnée stockée dans une forme sûre et complète. */
 export function normalize(raw: { slug?: unknown; template?: unknown; theme?: unknown; content?: unknown }): PortfolioData {
@@ -180,6 +222,19 @@ export function normalize(raw: { slug?: unknown; template?: unknown; theme?: unk
       education: list(c.education, experience),
       projects: list(c.projects, (e) => ({ title: str(e.title), category: str(e.category), text: str(e.text), image: str(e.image), url: str(e.url) })),
       reviews: strings(c.reviews).slice(0, MAX_REVIEWS),
+      resume: (() => {
+        const r = obj(c.resume)
+        return {
+          careerObjective: str(r.careerObjective), domain: str(r.domain),
+          experiences: list(r.experiences, resumeEntry), education: list(r.education, resumeEntry),
+          technicalSkills: strings(r.technicalSkills), softSkills: strings(r.softSkills), tools: strings(r.tools),
+          languages: list(r.languages, (l) => ({ name: str(l.name), level: str(l.level) })),
+          certifications: strings(r.certifications),
+          projects: list(r.projects, (p) => ({ title: str(p.title), organization: str(p.organization), period: str(p.period), description: str(p.description), url: str(p.url) })),
+          achievements: strings(r.achievements), volunteer: strings(r.volunteer), references: strings(r.references),
+          public: r.public === true, draftPdfPath: str(r.draftPdfPath), publicPdfUrl: str(r.publicPdfUrl),
+        }
+      })(),
     },
   }
 }
@@ -226,4 +281,5 @@ export const SAMPLE: Content = {
     { title: 'Maison Akwaba', category: 'Identité visuelle', text: 'Logo, charte graphique et packaging d’une marque de cosmétiques.', image: '', url: '' },
   ],
   reviews: [],
+  resume: emptyResume(),
 }

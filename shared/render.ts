@@ -1,6 +1,7 @@
 // Transforme un portfolio en une page HTML autonome : HTML + CSS + un petit script sans dépendance.
 // Utilisé pour l'aperçu en direct (navigateur) et pour le site déployé (serveur).
 import { BRAND, FONTS, SOCIALS, type Content, type Experience, type PortfolioData, type Project, type TemplateId } from './portfolio.js'
+import { getConfiguredAdSlot, type AdvertisingConfig } from './advertising.js'
 
 interface Link { label: string; url: string }
 interface Ctx {
@@ -941,7 +942,7 @@ function tracker(track: { url: string; key: string }, slug: string): string {
   return `<script>(c=>{if(navigator.webdriver)return;const day=new Date().toISOString().slice(0,10);try{if(localStorage.getItem('folio-visit')===day)return;localStorage.setItem('folio-visit',day)}catch{}fetch(c.url,{method:'POST',headers:{apikey:c.key,'Content-Type':'application/json'},body:JSON.stringify({p_site:c.site})}).catch(()=>{})})(${config.replace(/</g, '\\u003c')})</script>\n`
 }
 
-export function renderPortfolio(p: PortfolioData, opts: { appUrl?: string; track?: { url: string; key: string } } = {}): string {
+export function renderPortfolio(p: PortfolioData, opts: { appUrl?: string; track?: { url: string; key: string }; consent?: boolean; advertising?: AdvertisingConfig } = {}): string {
   const { content: c, theme: t } = p
   const name = c.name.trim() || 'Votre nom'
   const phone = c.phone.replace(/\D/g, '')
@@ -966,11 +967,13 @@ export function renderPortfolio(p: PortfolioData, opts: { appUrl?: string; track
     sv: c.services.filter((s) => filled(s.title, s.text)),
     rw: c.reviews.map((u) => secure(u)).filter(Boolean),
   }
+  const publicCvUrl = c.resume.public ? secure(c.resume.publicPdfUrl) : ''
   x.nav = [
     ...(x.bio || x.sk.length ? [{ label: 'À propos', url: 'a-propos' }] : []),
     ...(x.sv.length ? [{ label: 'Services', url: 'services' }] : []),
     ...(x.xp.length || x.edu.length ? [{ label: 'Parcours', url: 'parcours' }] : []),
     ...(x.pj.length ? [{ label: 'Projets', url: 'projets' }] : []),
+    ...(publicCvUrl ? [{ label: 'Mon CV', url: 'cv' }] : []),
   ]
 
   const layout = LAYOUTS[p.template](x)
@@ -996,12 +999,26 @@ export function renderPortfolio(p: PortfolioData, opts: { appUrl?: string; track
     address: c.location.trim() || undefined,
     sameAs: x.socials.length ? x.socials.map((l) => l.url) : undefined,
   }).replace(/</g, '\\u003c')
+  const portfolioAdSlot = opts.consent && opts.advertising ? getConfiguredAdSlot(opts.advertising, 'portfolio') : null
+  const consentRuntime = opts.consent ? `(()=>{
+const key='folio_ad_consent';const panel=document.querySelector('[data-cookie-panel]');const customize=document.querySelector('[data-cookie-customize]');const checkbox=document.querySelector('[data-cookie-ad]');const saveButton=document.querySelector('[data-cookie-save]');const placement=document.querySelector('[data-portfolio-ad]');let adObserver=null;
+let choice=null;try{const saved=localStorage.getItem(key);if(saved==='granted'||saved==='denied')choice=saved}catch{}
+function close(){if(panel)panel.hidden=true;if(customize)customize.hidden=true;if(saveButton)saveButton.hidden=true}
+function mountAd(){if(!placement||!${JSON.stringify(portfolioAdSlot)}||choice!=='granted')return;const load=()=>{if(choice!=='granted')return;placement.hidden=false;const ins=document.createElement('ins');ins.className='adsbygoogle';ins.style.display='block';ins.dataset.adClient=${JSON.stringify(opts.advertising?.client ?? '')};ins.dataset.adSlot=${JSON.stringify(portfolioAdSlot ?? '')};ins.dataset.adFormat='auto';ins.dataset.fullWidthResponsive='true';placement.replaceChildren(ins);const push=()=>{(window.adsbygoogle=window.adsbygoogle||[]).push({});const observer=new MutationObserver(()=>{if(ins.dataset.adStatus==='unfilled'){placement.hidden=true;observer.disconnect()}});observer.observe(ins,{attributes:true,attributeFilter:['data-ad-status']})};if(document.querySelector('script[data-folio-adsense]'))push();else{const script=document.createElement('script');script.async=true;script.crossOrigin='anonymous';script.dataset.folioAdsense='true';script.src='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='+encodeURIComponent(${JSON.stringify(opts.advertising?.client ?? '')});script.onload=push;script.onerror=()=>{placement.hidden=true};document.head.appendChild(script)}};const trigger=document.querySelector('[data-portfolio-ad-trigger]');if('IntersectionObserver'in window&&trigger){adObserver=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){adObserver.disconnect();load()}},{rootMargin:'200px'});adObserver.observe(trigger)}else load()}
+function save(value){const adsLoaded=!!document.querySelector('script[data-folio-adsense]');choice=value;try{localStorage.setItem(key,value)}catch{}close();if(value==='granted')mountAd();else{adObserver?.disconnect();if(placement){placement.hidden=true;placement.replaceChildren()}}if(value==='denied'&&adsLoaded)location.reload()}
+if(choice===null&&panel)panel.hidden=false;if(choice==='granted')mountAd();
+document.querySelectorAll('[data-cookie-choice]').forEach(button=>button.addEventListener('click',()=>save(button.dataset.cookieChoice)));
+document.querySelector('[data-cookie-personalize]')?.addEventListener('click',()=>{if(customize)customize.hidden=false;if(saveButton)saveButton.hidden=false;if(checkbox)checkbox.checked=choice==='granted'});
+document.querySelector('[data-cookie-save]')?.addEventListener('click',()=>save(checkbox?.checked?'granted':'denied'));
+document.querySelector('[data-cookie-open]')?.addEventListener('click',()=>{if(panel)panel.hidden=false;if(customize)customize.hidden=false;if(saveButton)saveButton.hidden=false;if(checkbox)checkbox.checked=choice==='granted'});
+})();` : ''
 
   return `<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:">
 <title>${title}</title>
 <meta name="description" content="${description}">
 <meta property="og:type" content="profile">
@@ -1014,14 +1031,18 @@ ${x.photo ? `<meta property="og:image" content="${esc(x.photo)}">\n` : ''}<meta 
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?${families.join('&amp;')}&amp;display=swap">
 <script>document.documentElement.classList.add('js')</script>
 <script type="application/ld+json">${person}</script>
-<style>${vars}${BASE}${layout.css}</style>
+<style>${vars}${BASE}${layout.css}${opts.consent ? '.cookie-panel{position:fixed;z-index:100;left:12px;right:12px;bottom:12px;width:min(640px,calc(100% - 24px));margin:auto;padding:18px;border:1px solid var(--ln);border-radius:12px;background:var(--bg);color:var(--fg);box-shadow:0 16px 48px #0002;font:500 14px/1.55 var(--bf)}.cookie-panel h2{font-size:1rem}.cookie-panel p{margin-top:6px;color:var(--mu)}.cookie-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.cookie-actions button,.cookie-manage{border:1px solid var(--ln);border-radius:8px;padding:8px 12px;background:var(--bg);color:var(--fg);font:inherit;cursor:pointer}.cookie-actions [data-cookie-choice="granted"]{background:var(--ac);border-color:var(--ac);color:var(--on)}.cookie-customize{margin-top:12px;padding:10px;border:1px solid var(--ln);border-radius:8px}.cookie-manage{font-size:.8rem}.ft{flex-wrap:wrap}.ft .cookie-manage{margin-left:auto}@media(max-width:520px){.ft .cookie-manage{margin-left:0}}.ad-trigger{display:block;height:1px;pointer-events:none}.ad-placement{margin-block:1.5rem}ins.adsbygoogle[data-ad-status="unfilled"]{display:none!important}' : ''}</style>
 </head>
 <body id="top">
 <div class="prog" aria-hidden="true"></div>
 ${layout.body}
-<footer class="ft"><p>© <span data-y>${new Date().getFullYear()}</span> ${esc(name)}</p><p>Portfolio créé avec ${credit}</p></footer>
+${publicCvUrl ? `<section id="cv" class="sec"><div class="wrap"><div class="sh rv"><p class="eb">Curriculum vitae</p><h2>Mon CV</h2></div><div class="rv" style="display:flex;flex-wrap:wrap;gap:.75rem"><a class="btn alt" href="${esc(publicCvUrl)}" target="_blank" rel="noopener">Consulter mon CV</a><a class="btn" href="${esc(publicCvUrl)}" download="Mon-CV.pdf">${ic('down')} Télécharger mon CV</a></div></div></section>` : ''}
+${portfolioAdSlot ? '<span data-portfolio-ad-trigger class="ad-trigger" aria-hidden="true"></span><aside data-portfolio-ad class="ad-placement wrap" aria-label="Publicité" hidden></aside>' : ''}
+${opts.consent ? `<aside data-cookie-panel class="cookie-panel" role="dialog" aria-labelledby="cookie-title" hidden><h2 id="cookie-title">Vos préférences en matière de cookies</h2><p>Le stockage nécessaire au fonctionnement du site est utilisé. Avec votre accord, des cookies publicitaires pourront être utilisés si les annonces sont activées.</p><div data-cookie-customize class="cookie-customize" hidden><label><input data-cookie-ad type="checkbox"> Autoriser les cookies et traceurs publicitaires.</label></div><div class="cookie-actions"><button data-cookie-choice="granted">Accepter</button><button data-cookie-choice="denied">Refuser</button><button data-cookie-personalize>Personnaliser</button><button data-cookie-save hidden>Enregistrer mes choix</button></div></aside>` : ''}
+<footer class="ft"><p>© <span data-y>${new Date().getFullYear()}</span> ${esc(name)}</p><p>Portfolio créé avec ${credit}</p>${opts.consent ? '<button class="cookie-manage" type="button" data-cookie-open>Gérer mes cookies</button>' : ''}</footer>
 <a class="top" href="#top" aria-label="Revenir en haut">${ic('up')}</a>
 ${x.rw.length || x.pj.some((pr) => secure(pr.image)) ? '<div class="lb" role="dialog" aria-modal="true" aria-label="Image agrandie"><img alt=""><button type="button" aria-label="Fermer">✕</button></div>\n' : ''}<script>${RUNTIME}</script>
+${consentRuntime ? `<script>${consentRuntime}</script>` : ''}
 ${opts.track ? tracker(opts.track, p.slug) : ''}</body>
 </html>`
 }

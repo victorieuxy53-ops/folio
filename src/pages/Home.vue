@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ArrowRight, Check, Palette, PenLine, Rocket, Smartphone, UserPlus } from '@lucide/vue'
-import { PALETTES, PRICE, PROJECT_PREFIX, SAMPLE, TEMPLATES, type FontId, type PortfolioData, type TemplateId } from '../../shared/portfolio'
+import { computed } from 'vue'
+import { ArrowRight, Check, LogIn, Palette, PenLine, Rocket, UserPlus } from '@lucide/vue'
+import { PALETTES, PROJECT_PREFIX, SAMPLE, TEMPLATES, type FontId, type PortfolioData, type TemplateId } from '../../shared/portfolio'
 import { renderPortfolio } from '../../shared/render'
 import { session } from '../lib/auth'
-import { fcfa } from '../lib/format'
+import { openCookiePreferences } from '../lib/consent'
 import Logo from '../components/Logo.vue'
 import SitePreview from '../components/SitePreview.vue'
+import AdSlot from '../components/AdSlot.vue'
+import { getConfiguredAdSlot } from '../../shared/advertising'
+import { advertisingConfig } from '../lib/advertising'
 
 // Un style distinct par modèle pour montrer la variété.
 const LOOKS: Record<TemplateId, { palette: number; font: FontId }> = {
@@ -24,28 +27,20 @@ const demo = (template: TemplateId): string => {
   return renderPortfolio(data)
 }
 const gallery = TEMPLATES.map((t) => ({ ...t, html: demo(t.id) }))
-const current = ref<TemplateId>('vitrine')
-const heroHtml = computed(() => gallery.find((g) => g.id === current.value)?.html ?? '')
 const start = computed(() => (session.value ? '/app' : '/auth?mode=signup'))
+const standardStart = computed(() => (session.value ? '/app' : '/auth?mode=signup&next=/app'))
+const proStart = computed(() => (session.value ? '/app/pro' : '/auth?mode=signup&next=/app/pro'))
+const adSlot = getConfiguredAdSlot(advertisingConfig, 'home')
 
 const steps = [
   { icon: UserPlus, title: 'Créez votre compte', text: 'Inscription gratuite en 30 secondes, avec votre e-mail.' },
   { icon: PenLine, title: 'Remplissez, personnalisez', text: 'Vos infos, vos projets, votre style. L’aperçu se met à jour en direct.' },
-  { icon: Rocket, title: 'Publiez', text: `Payez ${fcfa(PRICE)} par Mobile Money ou carte : votre site est en ligne immédiatement.` },
-]
-const features = [
-  'Site en ligne immédiatement, hébergement inclus',
-  `${TEMPLATES.length} mises en page, ${PALETTES.length} palettes et vos propres couleurs`,
-  'Animations, compteurs, filtres de projets et formulaire de contact',
-  'Parfait sur téléphone, tablette et ordinateur',
-  'Modifications et mises à jour illimitées',
-  'Bouton WhatsApp, e-mail et réseaux sociaux',
-  'Aucune compétence technique requise',
+  { icon: Rocket, title: 'Publiez', text: 'Publiez votre portfolio et votre CV STANDARD après un paiement unique de 2 000 FCFA.' },
 ]
 const faq = [
   { q: 'Dois-je savoir coder ?', a: 'Non. Vous remplissez un formulaire simple, vous choisissez un style, et nous nous occupons de tout le reste.' },
-  { q: 'Quand dois-je payer ?', a: `Uniquement au moment de publier. Vous pouvez créer et prévisualiser votre portfolio gratuitement. Le paiement de ${fcfa(PRICE)} est unique, sans abonnement.` },
-  { q: 'Quels moyens de paiement sont acceptés ?', a: 'Mobile Money et carte bancaire, via la plateforme de paiement sécurisée SasPay.' },
+  { q: 'Quand dois-je payer ?', a: 'La création STANDARD et PRO est gratuite. Vous payez uniquement lorsque vous souhaitez publier : 2 000 FCFA pour STANDARD et 5 000 FCFA pour FOLIO PRO, en paiement unique.' },
+  { q: 'Quels moyens de paiement sont acceptés ?', a: 'La publication STANDARD et PRO se règlent par Mobile Money ou carte bancaire via la plateforme sécurisée SasPay.' },
   { q: 'Quelle sera l’adresse de mon site ?', a: `Vous la choisissez à la création, sous la forme ${PROJECT_PREFIX}-votre-nom.vercel.app. Elle s’affiche dès la publication, prête à partager.` },
   { q: 'Puis-je modifier mon portfolio après publication ?', a: 'Oui, autant de fois que vous le souhaitez. Un clic sur « Mettre à jour » suffit, sans frais supplémentaires.' },
   { q: 'Mon portfolio ressemblera-t-il à celui des autres ?', a: 'Non. Mise en page, couleurs et typographie se combinent librement : chaque portfolio démarre même avec un style différent.' },
@@ -63,56 +58,63 @@ const faq = [
           <a href="#tarif" class="btn btn-ghost">Tarif</a>
           <a href="#faq" class="btn btn-ghost">Questions</a>
         </nav>
-        <RouterLink v-if="!session" to="/auth" class="btn btn-ghost">Connexion</RouterLink>
-        <RouterLink :to="start" class="btn btn-primary">{{ session ? 'Mon espace' : 'Commencer' }}</RouterLink>
+        <RouterLink v-if="!session" to="/auth" class="btn btn-ghost" aria-label="Connexion">
+          <LogIn class="size-4 sm:hidden" /><span class="hidden sm:inline">Connexion</span>
+        </RouterLink>
+        <RouterLink :to="start" class="btn btn-primary !px-3 sm:!px-4">{{ session ? 'Mon espace' : 'Commencer' }}</RouterLink>
       </div>
     </header>
 
-    <!-- Accroche -->
-    <section class="relative overflow-hidden">
-      <div class="pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-brand-500/15 blur-3xl" />
-      <div class="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pt-14 pb-20 sm:px-6 sm:pt-20 lg:grid-cols-[1fr_1.1fr]">
+    <!-- Accroche et choix des offres -->
+    <section class="relative isolate overflow-hidden">
+      <div class="pointer-events-none absolute -top-40 left-1/2 -z-10 h-[480px] w-[900px] -translate-x-1/2 rounded-full bg-brand-500/15 blur-3xl" />
+      <div class="mx-auto grid max-w-6xl items-center gap-5 px-4 py-5 sm:gap-7 sm:px-6 sm:py-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-10 lg:py-12">
         <div>
-          <span class="inline-flex items-center gap-2 rounded-full border border-brand-100 bg-brand-50 px-3 py-1 text-sm font-semibold text-brand-700">
-            Paiement unique · {{ fcfa(PRICE) }}
+          <span class="inline-flex items-center rounded-full border border-brand-100 bg-brand-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-brand-700 sm:px-3 sm:text-sm">
+            Votre présence professionnelle en ligne
           </span>
-          <h1 class="mt-5 text-4xl font-extrabold tracking-tight text-balance sm:text-5xl lg:text-6xl">
-            Votre portfolio professionnel, <span class="text-brand-600">en ligne en 10 minutes.</span>
+          <h1 class="mt-2 text-[1.625rem] font-extrabold leading-[1.1] tracking-tight text-balance sm:mt-4 sm:text-4xl lg:text-5xl">
+            <span class="sm:hidden">Votre portfolio <span class="text-brand-600">en ligne en 10 minutes.</span></span>
+            <span class="hidden sm:inline">Votre portfolio professionnel, <span class="text-brand-600">en ligne en 10 minutes.</span></span>
           </h1>
-          <p class="mt-5 max-w-xl text-lg text-zinc-600">
-            Remplissez vos informations, choisissez un style qui vous ressemble, payez par Mobile Money : votre site est publié instantanément. Aucune compétence technique requise.
+          <p class="mt-2 max-w-xl text-xs leading-snug text-zinc-600 sm:mt-4 sm:text-base sm:leading-relaxed">
+            Créez votre site professionnel, présentez vos projets et choisissez le style qui vous ressemble.
           </p>
-          <div class="mt-8 flex flex-wrap gap-3">
-            <RouterLink :to="start" class="btn btn-primary !px-6 !py-3.5 !text-base">Créer mon portfolio <ArrowRight class="size-4" /></RouterLink>
-            <a href="#modeles" class="btn btn-outline !px-6 !py-3.5 !text-base">Voir les modèles</a>
-          </div>
-          <ul class="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-zinc-600">
-            <li v-for="t in ['Sans abonnement', 'Mobile Money & carte', 'Modifications illimitées']" :key="t" class="flex items-center gap-1.5">
-              <Check class="size-4 text-brand-600" /> {{ t }}
-            </li>
-          </ul>
         </div>
 
-        <div>
-          <div class="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl shadow-brand-900/10">
-            <div class="flex items-center gap-1.5 border-b border-zinc-100 bg-zinc-50 px-4 py-2.5">
-              <span v-for="c in ['bg-red-400', 'bg-amber-400', 'bg-emerald-400']" :key="c" class="size-2.5 rounded-full" :class="c" />
-              <span class="ml-3 truncate rounded-md bg-white px-3 py-0.5 text-xs text-zinc-500">{{ PROJECT_PREFIX }}-aicha-diallo.vercel.app</span>
-            </div>
-            <SitePreview :html="heroHtml" class="aspect-[16/11]" />
-          </div>
-          <div class="mt-4 flex flex-wrap justify-center gap-2">
-            <button
-              v-for="g in gallery"
-              :key="g.id"
-              type="button"
-              class="rounded-full px-3.5 py-1.5 text-sm font-semibold transition"
-              :class="current === g.id ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'"
-              @click="current = g.id"
-            >
-              {{ g.name }}
-            </button>
-          </div>
+        <div id="tarif" class="scroll-mt-20 grid grid-cols-2 items-stretch gap-2.5 sm:gap-4">
+          <article class="flex min-w-0 flex-col rounded-2xl border border-zinc-200 bg-white p-3 shadow-lg shadow-zinc-900/5 sm:p-5">
+            <p class="text-xs font-bold uppercase tracking-wide text-brand-700 sm:text-sm">FOLIO STANDARD</p>
+            <p class="mt-1 flex flex-wrap items-baseline gap-x-1 text-zinc-950 sm:mt-2 sm:gap-x-2">
+              <span class="text-2xl font-extrabold tracking-tight sm:text-4xl">2 000</span>
+              <span class="text-[11px] font-semibold text-zinc-500 sm:text-sm">FCFA</span>
+            </p>
+            <p class="mt-0.5 text-[10px] font-medium leading-snug text-zinc-500 sm:text-xs">Création gratuite · paiement seulement à la mise en ligne</p>
+            <ul class="mt-2 flex-1 space-y-1.5 text-[10px] leading-snug text-zinc-600 sm:mt-4 sm:space-y-2.5 sm:text-sm">
+              <li class="flex items-start gap-1 sm:gap-2"><Check class="mt-0.5 size-3 shrink-0 text-brand-600 sm:size-4" />Portfolio professionnel personnalisable</li>
+              <li class="flex items-start gap-1 sm:gap-2"><Check class="mt-0.5 size-3 shrink-0 text-brand-600 sm:size-4" />CV PDF à créer et télécharger</li>
+            </ul>
+            <RouterLink :to="standardStart" class="btn btn-outline mt-3 min-h-10 w-full !px-1.5 !py-2 text-center !text-[11px] leading-tight sm:mt-5 sm:!px-3 sm:!py-3 sm:!text-sm">
+              Créer mon portfolio + CV
+            </RouterLink>
+          </article>
+
+          <article class="relative flex min-w-0 flex-col rounded-2xl border border-brand-400 bg-white p-3 shadow-xl shadow-brand-900/10 sm:p-5">
+            <span class="absolute -top-2.5 right-2 rounded-full bg-brand-600 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white sm:right-4 sm:text-[10px]">Premium</span>
+            <p class="text-xs font-bold uppercase tracking-wide text-brand-700 sm:text-sm">FOLIO PRO</p>
+            <p class="mt-1 flex flex-wrap items-baseline gap-x-1 text-zinc-950 sm:mt-2 sm:gap-x-2">
+              <span class="text-2xl font-extrabold tracking-tight sm:text-4xl">5 000</span>
+              <span class="text-[11px] font-semibold text-zinc-500 sm:text-sm">FCFA</span>
+            </p>
+            <p class="mt-0.5 text-[10px] font-medium text-zinc-500 sm:text-xs">Création gratuite · paiement à la publication</p>
+            <ul class="mt-2 flex-1 space-y-1.5 text-[10px] leading-snug text-zinc-600 sm:mt-4 sm:space-y-2.5 sm:text-sm">
+              <li class="flex items-start gap-1 sm:gap-2"><Check class="mt-0.5 size-3 shrink-0 text-brand-600 sm:size-4" />Portfolio PRO avec rubriques premium</li>
+              <li class="flex items-start gap-1 sm:gap-2"><Check class="mt-0.5 size-3 shrink-0 text-brand-600 sm:size-4" />CV téléchargeable, références et contenus</li>
+            </ul>
+            <RouterLink :to="proStart" class="btn btn-primary mt-3 min-h-10 w-full !px-1.5 !py-2 text-center !text-[11px] leading-tight sm:mt-5 sm:!px-3 sm:!py-3 sm:!text-sm">
+              Créer mon portfolio + CV PRO
+            </RouterLink>
+          </article>
         </div>
       </div>
     </section>
@@ -162,30 +164,6 @@ const faq = [
       </div>
     </section>
 
-    <!-- Tarif -->
-    <section id="tarif" class="scroll-mt-16 bg-zinc-950 py-20 text-white">
-      <div class="mx-auto grid max-w-5xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-2">
-        <div>
-          <h2 class="text-3xl font-extrabold tracking-tight sm:text-4xl">Un seul prix. Pas d’abonnement. Pas de surprise.</h2>
-          <p class="mt-4 text-zinc-400">Créez et prévisualisez gratuitement. Vous ne payez qu’une fois, au moment de mettre votre portfolio en ligne.</p>
-          <p class="mt-6 flex items-center gap-2 text-sm text-zinc-400"><Smartphone class="size-4" /> Paiement sécurisé par Mobile Money ou carte via SasPay</p>
-        </div>
-        <div class="rounded-3xl bg-white p-8 text-zinc-900 shadow-2xl">
-          <p class="font-semibold text-brand-600">Portfolio en ligne</p>
-          <p class="mt-2 flex items-baseline gap-2">
-            <span class="text-5xl font-extrabold tracking-tight">{{ new Intl.NumberFormat('fr-FR').format(PRICE) }}</span>
-            <span class="text-lg font-semibold text-zinc-500">FCFA · une seule fois</span>
-          </p>
-          <ul class="mt-6 space-y-3">
-            <li v-for="f in features" :key="f" class="flex items-start gap-3 text-sm">
-              <span class="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-600"><Check class="size-3.5" /></span>{{ f }}
-            </li>
-          </ul>
-          <RouterLink :to="start" class="btn btn-primary mt-8 w-full !py-3.5 !text-base">Créer mon portfolio</RouterLink>
-        </div>
-      </div>
-    </section>
-
     <!-- FAQ -->
     <section id="faq" class="scroll-mt-16 py-20">
       <div class="mx-auto max-w-3xl px-4 sm:px-6">
@@ -202,6 +180,8 @@ const faq = [
       </div>
     </section>
 
+    <AdSlot v-if="adSlot" :slot="adSlot" />
+
     <!-- Appel final -->
     <section class="px-4 pb-20 sm:px-6">
       <div class="mx-auto max-w-6xl rounded-3xl bg-brand-600 px-6 py-14 text-center text-white">
@@ -216,6 +196,15 @@ const faq = [
     <footer class="border-t border-zinc-100 py-8">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 text-sm text-zinc-500 sm:px-6">
         <Logo />
+        <nav class="flex flex-wrap gap-x-4 gap-y-2" aria-label="Informations légales">
+          <RouterLink to="/a-propos">À propos</RouterLink>
+          <RouterLink to="/contact">Contact</RouterLink>
+          <RouterLink to="/confidentialite">Confidentialité</RouterLink>
+          <RouterLink to="/cookies">Cookies</RouterLink>
+          <RouterLink to="/cookies" @click="openCookiePreferences">Gérer mes cookies</RouterLink>
+          <RouterLink to="/conditions">Conditions</RouterLink>
+          <RouterLink to="/mentions-legales">Mentions légales</RouterLink>
+        </nav>
         <p>© {{ new Date().getFullYear() }} · Portfolios professionnels en ligne</p>
       </div>
     </footer>

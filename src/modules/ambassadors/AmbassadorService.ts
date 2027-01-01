@@ -19,8 +19,8 @@ export const ambassadorService = {
   requestWithdrawal: (amount: number, mobileMoney: string) =>
     call('withdrawal_request', { amount, mobileMoney }),
   adminList: () => call('admin_list'),
-  setAmbassadorStatus: (ambassadorId: string, status: 'active' | 'disabled') =>
-    call('admin_ambassador_status', { ambassadorId, status }),
+  setAmbassadorStatus: (ambassadorId: string, status: 'active' | 'disabled' | 'rejected', reason?: string) =>
+    call('admin_ambassador_status', { ambassadorId, status, reason }),
   processWithdrawal: (withdrawalId: string, status: 'approved' | 'rejected' | 'paid', adminNote?: string) =>
     call('admin_withdrawal_status', { withdrawalId, status, adminNote }),
   saveSettings: (commissionRateBps: number, activeLimit: number) =>

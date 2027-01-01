@@ -1,10 +1,11 @@
-// POST /api/publish  { portfolioId, promo? }
-// 1. vérifie l'utilisateur  2. 1re publication : paiement SasPay confirmé ou code promo, sinon renvoie
-//    { checkoutUrl }, la page de paiement SasPay où envoyer le client  3. génère le HTML
-// 4. le déploie sur Vercel  5. enregistre l'URL.
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { normalize, PRICE, PROJECT_PREFIX, promoPeriod, type PortfolioRow } from '../shared/portfolio.js'
+// POST /api/publish { portfolioId, unpublish? }
+// Vérifie la propriété du portfolio, puis publie ou dépublie son site.
+import { type SupabaseClient } from '@supabase/supabase-js'
+import { normalize, PRICE, PROJECT_PREFIX, type PortfolioRow } from '../shared/portfolio.js'
 import { renderPortfolio } from '../shared/render.js'
+import type { AdvertisingConfig } from '../shared/advertising.js'
+import { isPrimaryAdmin } from '../lib/adminAuthorization.js'
+import { createServerSupabaseClient } from '../lib/serverSupabase.js'
 
 class HttpError extends Error {
   status: number
@@ -24,84 +25,139 @@ export async function POST(request: Request): Promise<Response> {
   // Défini une fois le portfolio trouvé : tout échec est alors inscrit dans le journal de l'administration.
   let logFailure: ((error: string) => PromiseLike<unknown>) | undefined
   try {
-    const db = createClient(env('VITE_SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
+    const db = createServerSupabaseClient()
 
     const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
     const user = token ? (await db.auth.getUser(token)).data.user : null
-    if (!user) throw new HttpError(401, 'Session expirée, reconnectez-vous.')
+    if (!token || !user) throw new HttpError(401, 'Session expirée, reconnectez-vous.')
     const userId = user.id
+    const admin = await isPrimaryAdmin(db, token, userId)
 
-    const body = (await request.json().catch(() => ({}))) as { portfolioId?: unknown; promo?: unknown; referralCode?: unknown }
-    const { data } = await db.from('portfolios').select('*').eq('id', String(body.portfolioId)).eq('user_id', userId).maybeSingle()
+    const body = (await request.json().catch(() => ({}))) as {
+      portfolioId?: unknown
+      unpublish?: unknown
+      resumeCheckout?: unknown
+    }
+    let portfolioQuery = db.from('portfolios').select('*').eq('id', String(body.portfolioId))
+    if (!admin) portfolioQuery = portfolioQuery.eq('user_id', userId)
+    const { data } = await portfolioQuery.maybeSingle()
     const portfolio = data as PortfolioRow | null
     if (!portfolio) throw new HttpError(404, 'Portfolio introuvable.')
+    const ownerId = portfolio.user_id
     logFailure = (error) =>
-      db.from('events').insert({ user_id: userId, type: 'failed', meta: { slug: portfolio.slug, error: error.slice(0, 300) } })
+      db.from('events').insert({ user_id: ownerId, type: 'failed', meta: { slug: portfolio.slug, error: error.slice(0, 300) } })
+
+    if (body.unpublish === true) {
+      if (!portfolio.url && !portfolio.published_at) throw new HttpError(400, 'Ce portfolio n’est pas publié.')
+      const publicPath = `published/${portfolio.id}.pdf`
+      await db.storage.from('resume-public').remove([publicPath])
+      const data = normalize(portfolio).content
+      data.resume.publicPdfUrl = ''
+      const unavailable = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Portfolio indisponible</title><style>body{margin:0;min-height:100dvh;display:grid;place-items:center;font-family:system-ui,sans-serif;color:#18181b;background:#fafafa}main{text-align:center;padding:2rem}h1{font-size:1.5rem}p{color:#71717a}</style></head><body><main><h1>Portfolio indisponible</h1><p>Cette page a été dépubliée par son propriétaire.</p></main></body></html>`
+      await deploy(`${PROJECT_PREFIX}-${portfolio.slug}`, unavailable)
+      await db.from('portfolios').update({ content: data, url: null, published_at: null }).eq('id', portfolio.id).eq('user_id', ownerId)
+      await db.from('events').insert({ user_id: ownerId, type: admin ? 'admin_unpublished' : 'unpublished', meta: { slug: portfolio.slug } })
+      return Response.json({ unpublished: true })
+    }
 
     const origin = new URL(request.url).origin
-    if (!portfolio.paid) {
-      const promo = typeof body.promo === 'string' ? body.promo.trim() : ''
-      // Un paiement déjà fait passe avant le code promo : il n'est jamais perdu.
+    if (!portfolio.paid && !admin) {
       const checkout = await checkoutState(db, portfolio.id)
-      let payment: { transactionId: string; amount: number }
-      if (checkout.paid) {
-        payment = await verifyPayment(checkout.paid)
-      } else if (promo) {
-        checkPromo(promo)
-        // Enregistré comme un paiement de 0 FCFA ; transaction_id étant unique, un seul portfolio offert par compte.
-        payment = { transactionId: `promo:${userId}`, amount: 0 }
-      } else {
-        // Une session encore en attente est réutilisée : le client ne paie jamais deux fois.
-        const customer = { email: user.email ?? '', name: normalize(portfolio).content.name.trim() || (user.email ?? '') }
-        const checkoutUrl = checkout.pending ?? (await openCheckout(db, userId, portfolio, customer, `${origin}/app/${portfolio.id}?paiement=ok`))
+      if (!checkout.paid) {
+        if (checkout.pending) {
+          if (body.resumeCheckout === true) {
+            throw new HttpError(402, 'Le paiement est encore en attente de confirmation. Validez-le puis réessayez.')
+          }
+          return Response.json({ checkoutUrl: checkout.pending })
+        }
+        if (body.resumeCheckout === true) {
+          throw new HttpError(402, 'Paiement non confirmé. Relancez la publication pour réessayer.')
+        }
+        const checkoutUrl = await openCheckout(
+          db,
+          ownerId,
+          portfolio,
+          {
+            email: user.email ?? '',
+            name: typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : '',
+          },
+          `${origin}/app/${portfolio.id}?payment=return`,
+        )
         return Response.json({ checkoutUrl })
       }
-      const { transactionId, amount } = payment
-      const { data: insertedPayment, error } = await db
-        .from('payments')
-        .insert({ user_id: userId, portfolio_id: portfolio.id, transaction_id: transactionId, amount })
-        .select('id')
-        .maybeSingle()
-      if (error?.code === '23505') {
-        // Déjà enregistré : nouvel essai pour ce portfolio après une interruption (accepté),
-        // ou code promo déjà utilisé par ce compte pour un autre portfolio (refusé).
-        const { data: prev } = await db.from('payments').select('id,portfolio_id').eq('transaction_id', transactionId).maybeSingle()
-        if (prev?.portfolio_id !== portfolio.id) throw new HttpError(409, 'Votre compte a déjà reçu un portfolio offert avec un code promo.')
-        if (typeof body.referralCode === 'string' && prev?.id) {
-          await db.rpc('record_ambassador_sale', {
-            p_payment_id: prev.id,
-            p_portfolio_id: portfolio.id,
-            p_user_id: userId,
-            p_referral_code: body.referralCode,
-          })
+      if (checkout.paid) {
+        const payment = await verifyPayment(checkout.paid)
+        const { data: existingPayment, error: lookupError } = await db.from('payments')
+          .select('id,portfolio_id').eq('transaction_id', payment.transactionId).maybeSingle()
+        if (lookupError) throw new Error(`Paiement précédent illisible : ${lookupError.message}`)
+        let paymentId = existingPayment?.id
+        let inserted = false
+        if (existingPayment && existingPayment.portfolio_id !== portfolio.id) {
+          throw new HttpError(409, 'Cette transaction est déjà associée à un autre portfolio.')
         }
-      } else if (error) {
-        throw new Error(`Paiement non enregistré : ${error.message}`)
-      } else if (typeof body.referralCode === 'string' && insertedPayment?.id) {
-        await db.rpc('record_ambassador_sale', {
-          p_payment_id: insertedPayment.id,
-          p_portfolio_id: portfolio.id,
-          p_user_id: userId,
-          p_referral_code: body.referralCode,
-        })
+        if (!existingPayment) {
+          const { data: created, error } = await db.from('payments')
+            .insert({
+              user_id: ownerId,
+              portfolio_id: portfolio.id,
+              transaction_id: payment.transactionId,
+              amount: payment.amount,
+            }).select('id').single()
+          if (error) throw new Error(`Paiement précédent non enregistré : ${error.message}`)
+          paymentId = created.id
+          inserted = true
+        }
+        if (paymentId) {
+          const { error } = await db.rpc('record_ambassador_sale', {
+            p_payment_id: paymentId,
+            p_portfolio_id: portfolio.id,
+            p_user_id: ownerId,
+            p_referral_code: null,
+          })
+          if (error) throw new Error(`Commission ambassadeur non enregistrée : ${error.message}`)
+        }
+        if (inserted) {
+          const { error } = await db.from('events').insert({
+            user_id: ownerId,
+            type: 'payment',
+            meta: { slug: portfolio.slug, amount: payment.amount, transaction_id: payment.transactionId },
+          })
+          if (error) throw new Error(`Événement de paiement non enregistré : ${error.message}`)
+        }
+        const { error } = await db.from('portfolios').update({ paid: true })
+          .eq('id', portfolio.id).eq('user_id', ownerId)
+        if (error) throw new Error(`Paiement confirmé non enregistré : ${error.message}`)
       }
-      const { error: paidError } = await db.from('portfolios').update({ paid: true }).eq('id', portfolio.id)
-      if (paidError) throw new Error(`Statut payé non enregistré : ${paidError.message}`)
-      if (!error) await db.from('events').insert({ user_id: userId, type: amount ? 'payment' : 'promo', meta: { slug: portfolio.slug, amount, transaction_id: transactionId } })
-    } else if (portfolio.published_at && Date.now() - Date.parse(portfolio.published_at) < 30_000) {
+    }
+    if (portfolio.published_at && Date.now() - Date.parse(portfolio.published_at) < 30_000) {
       // Chaque publication consomme un déploiement Vercel (quota quotidien partagé par tous les clients).
       throw new HttpError(429, 'Votre site vient d’être mis à jour. Patientez quelques secondes avant de republier.')
     }
 
+    await syncPublishedResume(db, ownerId, portfolio)
+
+    const advertising: AdvertisingConfig = {
+      enabled: process.env.VITE_ADSENSE_ENABLED === 'true',
+      approved: process.env.VITE_ADSENSE_APPROVED === 'true',
+      consentReady: process.env.VITE_ADSENSE_CONSENT_READY === 'true',
+      manualOnly: process.env.VITE_ADSENSE_MANUAL_ONLY === 'true',
+      client: process.env.VITE_ADSENSE_CLIENT ?? '',
+      homeSlot: process.env.VITE_ADSENSE_HOME_SLOT ?? '',
+      portfolioSlot: process.env.VITE_ADSENSE_PORTFOLIO_SLOT ?? '',
+    }
     const html = renderPortfolio(normalize(portfolio), {
       appUrl: origin,
+      consent: true,
+      advertising,
       track: { url: env('VITE_SUPABASE_URL'), key: env('VITE_SUPABASE_ANON_KEY') },
     })
     const url = await deploy(`${PROJECT_PREFIX}-${portfolio.slug}`, html)
-    await db.from('portfolios').update({ url, published_at: new Date().toISOString() }).eq('id', portfolio.id)
-    await db.from('events').insert({ user_id: userId, type: portfolio.url ? 'updated' : 'published', meta: { slug: portfolio.slug, url } })
+    await db.from('portfolios').update({ url, published_at: new Date().toISOString() }).eq('id', portfolio.id).eq('user_id', ownerId)
+    await db.from('events').insert({
+      user_id: ownerId,
+      type: admin ? 'admin_published' : portfolio.url ? 'updated' : 'published',
+      meta: { slug: portfolio.slug, url },
+    })
 
     return Response.json({ url })
   } catch (e) {
@@ -112,12 +168,30 @@ export async function POST(request: Request): Promise<Response> {
   }
 }
 
-/** Code promo de lancement (PROMO_CODE, majuscules indifférentes), valable du jour PROMO_FROM au jour PROMO_UNTIL inclus. */
-function checkPromo(code: string) {
-  const expected = process.env.PROMO_CODE?.trim()
-  if (!expected || code.toUpperCase() !== expected.toUpperCase()) throw new HttpError(400, 'Code promo invalide.')
-  const offer = promoPeriod(process.env.PROMO_FROM, process.env.PROMO_UNTIL)
-  if (!offer.open()) throw new HttpError(403, offer.label ? `Le code promo est valable ${offer.label}.` : 'Aucune offre promotionnelle en cours.')
+/** Maintains the public CV copy for a portfolio when it is published or unpublished. */
+async function syncPublishedResume(db: SupabaseClient, userId: string, portfolio: PortfolioRow) {
+  const data = normalize(portfolio).content
+  const resume = data.resume
+  const publicPath = `published/${portfolio.id}.pdf`
+
+  if (!resume.public || !resume.draftPdfPath) {
+    resume.publicPdfUrl = ''
+    await db.storage.from('resume-public').remove([publicPath])
+  } else {
+    if (!resume.draftPdfPath.startsWith(`${userId}/`)) throw new HttpError(403, 'Le CV privé n’appartient pas à ce compte.')
+    const downloaded = await db.storage.from('resume-private').download(resume.draftPdfPath)
+    if (downloaded.error || !downloaded.data) throw new Error(`CV privé illisible : ${downloaded.error?.message ?? 'fichier absent'}`)
+    const uploaded = await db.storage.from('resume-public').upload(publicPath, downloaded.data, {
+      contentType: 'application/pdf', upsert: true,
+    })
+    if (uploaded.error) throw new Error(`CV public non publié : ${uploaded.error.message}`)
+    resume.publicPdfUrl = db.storage.from('resume-public').getPublicUrl(publicPath).data.publicUrl
+  }
+
+  const content = { ...data, resume }
+  const { error } = await db.from('portfolios').update({ content }).eq('id', portfolio.id).eq('user_id', userId)
+  if (error) throw new Error(`CV publié non enregistré : ${error.message}`)
+  portfolio.content = content
 }
 
 // --- SasPay (page de paiement hébergée : Mobile Money et carte) ----------------
@@ -150,13 +224,48 @@ async function saspay<T>(path: string, body?: object): Promise<T | null> {
 
 /** Seul le statut SUCCESS de la transaction, revérifié par SasPay auprès de l'opérateur, vaut paiement. */
 async function verifyPayment(transactionId: string) {
-  const tx = await saspay<{ status?: string; net_amount?: string }>(`/payments/${encodeURIComponent(transactionId)}/verify/`)
+  const tx = await saspay<{ status?: string; net_amount?: string; amount?: string; currency?: string }>(`/payments/${encodeURIComponent(transactionId)}/verify/`)
   if (tx?.status !== 'SUCCESS') throw new HttpError(402, 'Votre paiement n’est pas encore confirmé par l’opérateur. Réessayez dans un instant.')
-  // net_amount : ce qui revient au propriétaire, frais SasPay déduits (le prix si SasPay ne le précise pas).
-  return { transactionId, amount: Math.round(Number(tx.net_amount)) || PRICE }
+  const rawAmount = tx.net_amount ?? tx.amount
+  if (!rawAmount) throw new HttpError(402, 'SasPay n’a pas fourni de montant vérifiable pour cette transaction.')
+  const amount = Number(rawAmount)
+  if (!Number.isFinite(amount) || amount < PRICE) throw new HttpError(402, 'Le montant confirmé ne correspond pas au prix de publication.')
+  if (tx.currency && tx.currency.toUpperCase() !== 'XOF') throw new HttpError(402, 'La devise confirmée ne correspond pas à XOF.')
+  return { transactionId, amount: Math.round(amount) }
 }
 
 type Opened = { checkout_id: string; checkout_url: string }
+
+/** Crée et journalise le checkout avant de rediriger le client vers SasPay. */
+async function openCheckout(
+  db: SupabaseClient,
+  userId: string,
+  portfolio: PortfolioRow,
+  customer: { email: string; name: string },
+  returnUrl: string,
+) {
+  const session = await saspay<{ id?: string; checkout_url?: string }>('/checkout-sessions/', {
+    amount: PRICE.toFixed(2),
+    currency: 'XOF',
+    description: `Publication du portfolio ${portfolio.slug}`,
+    customer_email: customer.email,
+    customer_name: customer.name || customer.email,
+    return_url: returnUrl,
+    metadata: { portfolio_id: portfolio.id, slug: portfolio.slug },
+  })
+  if (!session?.id || !session.checkout_url?.startsWith('https://')) {
+    throw new Error(`SasPay : session de paiement invalide (${JSON.stringify(session).slice(0, 200)})`)
+  }
+  const meta: Opened & { slug: string; portfolio_id: string } = {
+    slug: portfolio.slug,
+    portfolio_id: portfolio.id,
+    checkout_id: session.id,
+    checkout_url: session.checkout_url,
+  }
+  const { error } = await db.from('events').insert({ user_id: userId, type: 'checkout', meta })
+  if (error) throw new Error(`Session de paiement non enregistrée : ${error.message}`)
+  return session.checkout_url
+}
 
 /**
  * Sessions de paiement ouvertes pour ce portfolio (événements « checkout » du journal, les plus récentes d'abord),
@@ -172,24 +281,6 @@ async function checkoutState(db: SupabaseClient, portfolioId: string) {
     paid: sessions.find((s) => s?.status === 'PAID' && s.transaction_id)?.transaction_id ?? undefined,
     pending: opened.find((_, i) => sessions[i]?.status === 'PENDING')?.checkout_url,
   }
-}
-
-/** Ouvre une session de paiement SasPay et l'inscrit au journal avant d'y envoyer le client : son paiement sera toujours retrouvé. */
-async function openCheckout(db: SupabaseClient, userId: string, portfolio: PortfolioRow, customer: { email: string; name: string }, returnUrl: string) {
-  const s = await saspay<{ id?: string; checkout_url?: string }>('/checkout-sessions/', {
-    amount: PRICE.toFixed(2),
-    currency: 'XOF',
-    description: `Publication du portfolio ${portfolio.slug}`,
-    customer_email: customer.email,
-    customer_name: customer.name,
-    return_url: returnUrl,
-    metadata: { portfolio_id: portfolio.id, slug: portfolio.slug },
-  })
-  if (!s?.id || !s.checkout_url?.startsWith('https://')) throw new Error(`SasPay : session de paiement invalide (${JSON.stringify(s).slice(0, 200)})`)
-  const meta: Opened & { slug: string; portfolio_id: string } = { slug: portfolio.slug, portfolio_id: portfolio.id, checkout_id: s.id, checkout_url: s.checkout_url }
-  const { error } = await db.from('events').insert({ user_id: userId, type: 'checkout', meta })
-  if (error) throw new Error(`Session de paiement non enregistrée : ${error.message}`)
-  return s.checkout_url
 }
 
 async function vercel<T>(path: string, init: RequestInit = {}): Promise<T> {

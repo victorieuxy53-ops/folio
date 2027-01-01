@@ -127,16 +127,16 @@ drop policy if exists "modif profil" on public.profiles;
 drop policy if exists "lecture portfolio" on public.portfolios;
 create policy "lecture portfolio" on public.portfolios for select to authenticated
   using (user_id = auth.uid() or public.is_admin());
--- 10 brouillons (non payés) au plus par compte, contre le remplissage abusif de la base.
+-- 10 brouillons non publiés au plus par compte ; les portfolios publiés restent gratuits.
 drop policy if exists "création portfolio" on public.portfolios;
 create policy "création portfolio" on public.portfolios for insert to authenticated
-  with check (user_id = auth.uid() and (select count(*) from public.portfolios where user_id = auth.uid() and not paid) < 10);
+  with check (user_id = auth.uid() and (select count(*) from public.portfolios where user_id = auth.uid() and url is null) < 10);
 drop policy if exists "modif portfolio" on public.portfolios;
 create policy "modif portfolio" on public.portfolios for update to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 drop policy if exists "suppression brouillon" on public.portfolios;
 create policy "suppression brouillon" on public.portfolios for delete to authenticated
-  using (user_id = auth.uid() and not paid);
+  using (user_id = auth.uid() and url is null);
 
 drop policy if exists "lecture paiements" on public.payments;
 create policy "lecture paiements" on public.payments for select to authenticated
@@ -231,6 +231,27 @@ create policy "envoi images" on storage.objects for insert to authenticated
 drop policy if exists "suppression images" on storage.objects;
 create policy "suppression images" on storage.objects for delete to authenticated
   using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- CV: brouillons privés pour leur propriétaire, copie publiée uniquement via l'API serveur.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('resume-private', 'resume-private', false, 5242880, array['application/pdf'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('resume-public', 'resume-public', true, 5242880, array['application/pdf'])
+on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "envoi cv prive" on storage.objects;
+create policy "envoi cv prive" on storage.objects for insert to authenticated
+  with check (bucket_id = 'resume-private' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "lecture cv prive" on storage.objects;
+create policy "lecture cv prive" on storage.objects for select to authenticated
+  using (bucket_id = 'resume-private' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "suppression cv prive" on storage.objects;
+create policy "suppression cv prive" on storage.objects for delete to authenticated
+  using (bucket_id = 'resume-private' and (storage.foldername(name))[1] = auth.uid()::text);
 
 -- 6. Devenir administrateur : inscrivez-vous sur le site, puis exécutez
 -- (en remplaçant l'e-mail) :

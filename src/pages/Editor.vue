@@ -2,22 +2,24 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  ArrowLeft, ArrowRight, Briefcase, CircleCheck, Copy, ExternalLink, Eye, FolderKanban, LoaderCircle,
-  Monitor, Palette, Pencil, Rocket, Smartphone, Sparkles, TicketPercent, User, Wallet, X,
+  ArrowLeft, ArrowRight, Briefcase, CircleCheck, Copy, ExternalLink, Eye, FileText, FolderKanban, LoaderCircle,
+  Monitor, Palette, Pencil, Rocket, Smartphone, Sparkles, User, X,
 } from '@lucide/vue'
-import { normalize, PRICE, promoPeriod, type PortfolioData, type PortfolioRow } from '../../shared/portfolio'
+import { normalize, type PortfolioData, type PortfolioRow } from '../../shared/portfolio'
 import { renderPortfolio } from '../../shared/render'
 import { supabase } from '../lib/supabase'
-import { fcfa, host } from '../lib/format'
+import { host } from '../lib/format'
+import { createResumePdf } from '../lib/resumePdf'
 import SitePreview from '../components/SitePreview.vue'
 import Modal from '../components/Modal.vue'
-import Field from '../components/Field.vue'
 import ProfileForm from '../components/editor/ProfileForm.vue'
 import ExpertiseForm from '../components/editor/ExpertiseForm.vue'
 import ExperienceForm from '../components/editor/ExperienceForm.vue'
 import ProjectsForm from '../components/editor/ProjectsForm.vue'
 import StyleForm from '../components/editor/StyleForm.vue'
-import { clearReferral, getReferralCode } from '../modules/ambassadors/referral'
+import ResumeForm from '../components/editor/ResumeForm.vue'
+import ResumePreview from '../components/ResumePreview.vue'
+import { isPrimaryAdmin } from '../lib/auth'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -29,6 +31,7 @@ const tabs = [
   { id: 'parcours', label: 'Parcours', icon: Briefcase },
   { id: 'projets', label: 'Projets', icon: FolderKanban },
   { id: 'style', label: 'Style', icon: Palette },
+  { id: 'cv', label: 'Mon CV', icon: FileText },
 ] as const
 const tab = ref(0)
 const devices = ['desktop', 'mobile'] as const
@@ -42,19 +45,14 @@ const saveState = ref<'saved' | 'saving' | 'error'>('saved')
 // Étape affichée pendant la publication ; '' = rien en cours.
 const stages = {
   publish: ['Mise en ligne de votre portfolio…', 'Environ 20 secondes. Merci de ne pas fermer cette page.'],
+  payment: ['Redirection vers SasPay…', 'Finalisez le paiement sécurisé pour publier votre portfolio.'],
   wait: ['Un instant…', 'Merci de ne pas fermer cette page.'],
-  pay: ['Ouverture du paiement sécurisé…', 'Mobile Money ou carte bancaire, avec SasPay.'],
 } as const
 const stage = ref<keyof typeof stages | ''>('')
 const publishing = computed(() => !!stage.value)
 const error = ref('')
 const publishedUrl = ref('')
 const copied = ref(false)
-// Offre de lancement : pendant sa période, la publication propose aussi un code promo.
-const offer = promoPeriod(import.meta.env.VITE_PROMO_FROM, import.meta.env.VITE_PROMO_UNTIL)
-const checkout = ref(false)
-const promo = ref('')
-
 const render = () => (data.value ? renderPortfolio(data.value, { appUrl: location.origin }) : '')
 
 async function load() {
@@ -63,10 +61,9 @@ async function load() {
   row.value = r as PortfolioRow
   data.value = normalize(row.value)
   html.value = render()
-  // Retour de la page de paiement SasPay : la publication reprend d'elle-même.
-  if (route.query.paiement !== undefined) {
-    router.replace({ query: {} })
-    if (!row.value.url) deploy({}, true)
+  if (route.query.payment === 'return') {
+    await router.replace(`/app/${props.id}`)
+    void publish(true)
   }
 }
 load()
@@ -86,9 +83,9 @@ watch(data, (_value, old) => {
   previewTimer = setTimeout(() => (html.value = render()), 250)
 }, { deep: true })
 
-async function save() {
+async function save(force = false) {
   clearTimeout(saveTimer)
-  if (!data.value || saveState.value === 'saved') return
+  if (!data.value || (!force && saveState.value === 'saved')) return
   const current = version
   const { template, theme, content } = data.value
   const { error: e } = await supabase.from('portfolios').update({ template, theme, content }).eq('id', props.id)
@@ -98,13 +95,9 @@ async function save() {
 const warnUnsaved = (e: BeforeUnloadEvent) => {
   if (saveState.value !== 'saved') e.preventDefault()
 }
-// Retour arrière depuis la page de paiement : la page restaurée par le navigateur ne reste pas bloquée.
-const resume = (e: PageTransitionEvent) => e.persisted && (stage.value = '')
 addEventListener('beforeunload', warnUnsaved)
-addEventListener('pageshow', resume)
 onBeforeUnmount(() => {
   removeEventListener('beforeunload', warnUnsaved)
-  removeEventListener('pageshow', resume)
   clearTimeout(previewTimer)
   save()
 })
@@ -112,7 +105,40 @@ onBeforeUnmount(() => {
 const saveLabel = computed(() => ({ saved: 'Enregistré', saving: 'Enregistrement…', error: 'Échec de l’enregistrement' })[saveState.value])
 
 // --- Publication -------------------------------------------------------------
-async function publish() {
+async function syncPrivateResumePdf() {
+  if (!data.value?.content.resume.public) return
+  const auth = await supabase.auth.getSession()
+  const userId = auth.data.session?.user.id
+  if (!userId) throw new Error('Session expirée. Reconnectez-vous avant de publier.')
+
+  const blob = await createResumePdf(data.value.content)
+  if (isPrimaryAdmin.value) {
+    const token = auth.data.session?.access_token
+    if (!token) throw new Error('Session expirée. Reconnectez-vous avant de publier.')
+    const form = new FormData()
+    form.set('portfolioId', props.id)
+    form.set('file', blob, 'cv.pdf')
+    const response = await fetch('/api/admin-resume', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    })
+    const result = await response.json() as { path?: string; error?: string }
+    if (!response.ok || !result.path) throw new Error(result.error || 'Impossible d’enregistrer le CV privé.')
+    data.value.content.resume.draftPdfPath = result.path
+    return
+  }
+  const existing = data.value.content.resume.draftPdfPath
+  const path = existing?.startsWith(`${userId}/`) ? existing : `${userId}/${crypto.randomUUID()}.pdf`
+  const { error } = await supabase.storage.from('resume-private').upload(path, blob, {
+    contentType: 'application/pdf',
+    upsert: true,
+  })
+  if (error) throw new Error('Impossible de mettre à jour le PDF du CV.')
+  data.value.content.resume.draftPdfPath = path
+}
+
+async function publish(resumeCheckout = false) {
   if (!data.value || !row.value || publishing.value) return
   error.value = ''
   if (!data.value.content.name.trim()) {
@@ -121,58 +147,68 @@ async function publish() {
     error.value = 'Indiquez au moins votre nom avant de publier.'
     return
   }
-  await save()
+  try {
+    await syncPrivateResumePdf()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Impossible de préparer le CV PDF.'
+    return
+  }
+  await save(true)
   if (saveState.value === 'error') {
     error.value = 'Vos dernières modifications ne sont pas enregistrées. Vérifiez votre connexion, puis réessayez.'
     return
   }
-  // Le serveur publie si le portfolio est déjà payé, sinon il renvoie vers la page de paiement SasPay.
-  if (row.value.paid || !offer.open()) return deploy()
-  checkout.value = true
+  await deploy(resumeCheckout)
 }
 
-function payNow() {
-  checkout.value = false
-  deploy()
-}
-
-function usePromo() {
-  checkout.value = false
-  deploy({ promo: promo.value })
-}
-
-/** `returning` : retour de la page de paiement, où le client vient de payer. */
-async function deploy(proof: { promo?: string } = {}, returning = false) {
+async function deploy(resumeCheckout = false) {
   if (stage.value) return
-  stage.value = row.value?.paid || proof.promo || returning ? 'publish' : 'wait'
+  stage.value = 'publish'
   error.value = ''
-  let leaving = false
   try {
     const token = (await supabase.auth.getSession()).data.session?.access_token
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ portfolioId: props.id, ...proof, referralCode: getReferralCode() }),
+      body: JSON.stringify({ portfolioId: props.id, resumeCheckout }),
     })
     const body = (await res.json().catch(() => ({}))) as { url?: string; checkoutUrl?: string; error?: string }
-    if (body.checkoutUrl) {
-      if (returning) throw new Error('Votre paiement n’est pas encore confirmé par l’opérateur. Réessayez dans un instant.')
-      leaving = true
-      stage.value = 'pay'
-      return location.assign(body.checkoutUrl)
+    if (res.ok && body.checkoutUrl) {
+      stage.value = 'payment'
+      window.location.assign(body.checkoutUrl)
+      return
     }
     if (!res.ok || !body.url) throw new Error(body.error || 'La mise en ligne a échoué. Réessayez dans un instant.')
     publishedUrl.value = body.url
-    clearReferral()
   } catch (e) {
-    // TypeError : le réseau a coupé avant la réponse du serveur.
     const message = e instanceof TypeError ? 'Connexion interrompue. Vérifiez votre réseau, puis réessayez.' : e instanceof Error ? e.message : String(e)
-    // Le serveur garde la session de paiement : un nouvel essai retrouve le paiement déjà fait.
-    error.value = message + (returning ? ' Vous ne paierez pas deux fois.' : '')
+    error.value = message
   } finally {
-    if (!leaving) stage.value = ''
+    stage.value = ''
     const { data: r } = await supabase.from('portfolios').select('*').eq('id', props.id).maybeSingle()
     if (r) row.value = r as PortfolioRow
+  }
+}
+
+async function unpublish() {
+  if (!row.value?.url || !confirm('Dépublier votre portfolio et retirer son CV public ?')) return
+  stage.value = 'wait'
+  error.value = ''
+  try {
+    const token = (await supabase.auth.getSession()).data.session?.access_token
+    const res = await fetch('/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ portfolioId: props.id, unpublish: true }),
+    })
+    const body = await res.json().catch(() => ({})) as { unpublished?: boolean; error?: string }
+    if (!res.ok || !body.unpublished) throw new Error(body.error || 'La dépublication a échoué.')
+    publishedUrl.value = ''
+    row.value = { ...row.value, url: null, published_at: null }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'La dépublication a échoué.'
+  } finally {
+    stage.value = ''
   }
 }
 
@@ -200,21 +236,23 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
       <a v-if="row?.url" :href="row.url" target="_blank" rel="noopener" class="btn btn-outline hidden md:inline-flex">
         <ExternalLink class="size-4" /> Voir le site
       </a>
+      <button v-if="row?.url" type="button" class="btn btn-ghost hidden md:inline-flex" :disabled="publishing" @click="unpublish">
+        <X class="size-4" /> Dépublier
+      </button>
       <button type="button" class="btn btn-outline lg:hidden" @click="showPreview = !showPreview">
         <component :is="showPreview ? Pencil : Eye" class="size-4" />
         <span class="hidden sm:inline">{{ showPreview ? 'Modifier' : 'Aperçu' }}</span>
       </button>
-      <button type="button" class="btn btn-primary" :disabled="!data || publishing" @click="publish">
+      <button type="button" class="btn btn-primary" :disabled="!data || publishing" @click="publish()">
         <Rocket class="size-4" />
-        <template v-if="row?.paid">{{ row.url ? 'Mettre à jour' : 'Publier' }}</template>
-        <template v-else>Publier<span class="hidden sm:inline">· {{ fcfa(PRICE) }}</span></template>
+        {{ row?.url ? 'Mettre à jour' : row?.paid || isPrimaryAdmin ? 'Publier' : 'Publier · 2 000 FCFA' }}
       </button>
     </header>
 
     <div v-if="data" class="flex min-h-0 flex-1">
       <!-- Formulaire -->
       <aside class="w-full shrink-0 flex-col border-r border-zinc-200 bg-white lg:flex lg:w-[460px]" :class="showPreview ? 'hidden' : 'flex'">
-        <nav class="grid shrink-0 grid-cols-5 gap-1 border-b border-zinc-200 p-2">
+        <nav class="grid shrink-0 grid-cols-6 gap-1 border-b border-zinc-200 p-2">
           <button
             v-for="(t, i) in tabs"
             :key="t.id"
@@ -231,7 +269,8 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
           <ExpertiseForm v-else-if="tab === 1" :content="data.content" />
           <ExperienceForm v-else-if="tab === 2" :content="data.content" />
           <ProjectsForm v-else-if="tab === 3" :content="data.content" />
-          <StyleForm v-else :data="data" />
+          <StyleForm v-else-if="tab === 4" :data="data" />
+          <ResumeForm v-else :content="data.content" :portfolio-id="id" />
         </div>
         <div class="flex shrink-0 items-center justify-between gap-2 border-t border-zinc-200 p-3">
           <button v-if="tab > 0" type="button" class="btn btn-ghost" @click="tab--"><ArrowLeft class="size-4" /> Précédent</button>
@@ -239,8 +278,8 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
           <button v-if="tab < tabs.length - 1" type="button" class="btn btn-outline" @click="tab++">
             Étape suivante : {{ tabs[tab + 1]?.label }} <ArrowRight class="size-4" />
           </button>
-          <button v-else type="button" class="btn btn-primary" :disabled="publishing" @click="publish">
-            <Rocket class="size-4" /> {{ row?.paid ? 'Mettre en ligne' : `Publier pour ${fcfa(PRICE)}` }}
+          <button v-else type="button" class="btn btn-primary" :disabled="publishing" @click="publish()">
+            <Rocket class="size-4" /> {{ row?.paid || isPrimaryAdmin ? 'Publier' : 'Publier · 2 000 FCFA' }}
           </button>
         </div>
       </aside>
@@ -263,7 +302,10 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
           </div>
         </div>
         <div class="min-h-0 flex-1">
-          <SitePreview v-if="device === 'desktop'" :html="html" interactive class="h-full rounded-xl border border-zinc-200 bg-white shadow-sm" />
+          <div v-if="tab === 5" class="h-full overflow-auto rounded-xl border border-zinc-200 bg-zinc-200 p-4 shadow-sm">
+            <ResumePreview :content="data.content" class="origin-top" />
+          </div>
+          <SitePreview v-else-if="device === 'desktop'" :html="html" interactive class="h-full rounded-xl border border-zinc-200 bg-white shadow-sm" />
           <div v-else class="mx-auto h-full w-[400px] max-w-full overflow-hidden rounded-[2.25rem] border-[10px] border-zinc-900 bg-white shadow-xl">
             <SitePreview :html="html" :width="380" interactive class="h-full" />
           </div>
@@ -286,20 +328,6 @@ const showSuccess = computed({ get: () => !!publishedUrl.value, set: (v) => !v &
         <p class="mt-1 text-sm text-zinc-500">{{ stages[stage][1] }}</p>
       </div>
     </div>
-
-    <!-- Paiement ou code promo (pendant l'offre de lancement) -->
-    <Modal v-model="checkout" title="Publier votre portfolio">
-      <button type="button" class="btn btn-primary w-full" @click="payNow">
-        <Wallet class="size-4" /> Payer {{ fcfa(PRICE) }} · Mobile Money ou carte
-      </button>
-      <div class="my-5 flex items-center gap-3 text-xs text-zinc-400"><span class="h-px flex-1 bg-zinc-200" />ou<span class="h-px flex-1 bg-zinc-200" /></div>
-      <form class="space-y-3" @submit.prevent="usePromo">
-        <Field label="Code promo" :hint="`Offre de lancement, valable ${offer.label}.`">
-          <input v-model="promo" class="input uppercase" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
-        </Field>
-        <button class="btn btn-outline w-full" :disabled="!promo.trim()"><TicketPercent class="size-4" /> Publier gratuitement</button>
-      </form>
-    </Modal>
 
     <!-- Succès -->
     <Modal v-model="showSuccess" title="Votre portfolio est en ligne !">

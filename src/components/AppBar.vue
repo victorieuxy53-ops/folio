@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { LayoutDashboard, LogOut, Shield, Wallet } from '@lucide/vue'
+import { LayoutDashboard, LogOut, Shield, Sparkles, Wallet } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import Logo from './Logo.vue'
-import { isAdmin, session, signOut } from '../lib/auth'
+import { isAdmin, isPrimaryAdmin, profile, session, signOut } from '../lib/auth'
 
 const router = useRouter()
 async function logout() {
@@ -18,10 +18,13 @@ async function logout() {
       <RouterLink to="/app" class="btn btn-ghost" active-class="!text-brand-600">
         <LayoutDashboard class="size-4" /><span class="hidden sm:inline">Mes portfolios</span>
       </RouterLink>
-      <RouterLink to="/ambassadors" class="btn btn-ghost" active-class="!text-brand-600">
-        <Wallet class="size-4" /><span class="hidden sm:inline">Ambassadeurs</span>
+      <RouterLink v-if="profile?.plan === 'pro' || isPrimaryAdmin" to="/app/pro" class="btn btn-ghost" active-class="!text-brand-600">
+        <Sparkles class="size-4" /><span class="hidden sm:inline">Folio Pro</span>
       </RouterLink>
-      <RouterLink v-if="isAdmin" to="/admin" class="btn btn-ghost" active-class="!text-brand-600">
+      <RouterLink to="/ambassadors" class="btn btn-ghost" active-class="!text-brand-600">
+        <Wallet class="size-4" /><span class="hidden sm:inline">Mon lien ambassadeur</span>
+      </RouterLink>
+      <RouterLink v-if="isPrimaryAdmin" to="/admin" class="btn btn-ghost" active-class="!text-brand-600">
         <Shield class="size-4" /><span class="hidden sm:inline">Administration</span>
       </RouterLink>
       <RouterLink v-if="isAdmin" to="/ambassadors/admin" class="btn btn-ghost" active-class="!text-brand-600">
