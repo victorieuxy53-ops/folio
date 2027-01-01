@@ -35,12 +35,12 @@ const adSlot = getConfiguredAdSlot(advertisingConfig, 'home')
 const steps = [
   { icon: UserPlus, title: 'Créez votre compte', text: 'Inscription gratuite en 30 secondes, avec votre e-mail.' },
   { icon: PenLine, title: 'Remplissez, personnalisez', text: 'Vos infos, vos projets, votre style. L’aperçu se met à jour en direct.' },
-  { icon: Rocket, title: 'Publiez', text: 'Publiez gratuitement votre portfolio et votre CV STANDARD.' },
+  { icon: Rocket, title: 'Publiez', text: 'Publiez votre portfolio et votre CV STANDARD après un paiement unique de 2 000 FCFA.' },
 ]
 const faq = [
   { q: 'Dois-je savoir coder ?', a: 'Non. Vous remplissez un formulaire simple, vous choisissez un style, et nous nous occupons de tout le reste.' },
-  { q: 'Quand dois-je payer ?', a: 'FOLIO STANDARD est entièrement gratuit, de la création à la publication. FOLIO PRO coûte 5 000 FCFA en paiement unique, uniquement lorsque vous souhaitez activer ses fonctionnalités et publier.' },
-  { q: 'Quels moyens de paiement sont acceptés ?', a: 'Seule l’activation de FOLIO PRO est payante. Elle se règle par Mobile Money ou carte bancaire via la plateforme sécurisée SasPay.' },
+  { q: 'Quand dois-je payer ?', a: 'La création STANDARD et PRO est gratuite. La publication STANDARD coûte 2 000 FCFA; l’activation PRO coûte 5 000 FCFA, en paiement unique via SasPay.' },
+  { q: 'Quels moyens de paiement sont acceptés ?', a: 'Les publications STANDARD et PRO se règlent par Mobile Money ou carte bancaire via la plateforme sécurisée SasPay.' },
   { q: 'Quelle sera l’adresse de mon site ?', a: `Vous la choisissez à la création, sous la forme ${PROJECT_PREFIX}-votre-nom.vercel.app. Elle s’affiche dès la publication, prête à partager.` },
   { q: 'Puis-je modifier mon portfolio après publication ?', a: 'Oui, autant de fois que vous le souhaitez. Un clic sur « Mettre à jour » suffit, sans frais supplémentaires.' },
   { q: 'Mon portfolio ressemblera-t-il à celui des autres ?', a: 'Non. Mise en page, couleurs et typographie se combinent librement : chaque portfolio démarre même avec un style différent.' },
@@ -86,9 +86,10 @@ const faq = [
           <article class="flex min-w-0 flex-col rounded-2xl border border-zinc-200 bg-white p-3 shadow-lg shadow-zinc-900/5 sm:p-5">
             <p class="text-xs font-bold uppercase tracking-wide text-brand-700 sm:text-sm">FOLIO STANDARD</p>
             <p class="mt-1 flex flex-wrap items-baseline gap-x-1 text-zinc-950 sm:mt-2 sm:gap-x-2">
-              <span class="text-2xl font-extrabold tracking-tight sm:text-4xl">Gratuit</span>
+              <span class="text-2xl font-extrabold tracking-tight sm:text-4xl">2 000</span>
+              <span class="text-[11px] font-semibold text-zinc-500 sm:text-sm">FCFA</span>
             </p>
-            <p class="mt-0.5 text-[10px] font-medium leading-snug text-zinc-500 sm:text-xs">Création, CV et publication sans frais</p>
+            <p class="mt-0.5 text-[10px] font-medium leading-snug text-zinc-500 sm:text-xs">Création gratuite · paiement à la publication</p>
             <ul class="mt-2 flex-1 space-y-1.5 text-[10px] leading-snug text-zinc-600 sm:mt-4 sm:space-y-2.5 sm:text-sm">
               <li class="flex items-start gap-1 sm:gap-2"><Check class="mt-0.5 size-3 shrink-0 text-brand-600 sm:size-4" />Portfolio professionnel personnalisable</li>
               <li class="flex items-start gap-1 sm:gap-2"><Check class="mt-0.5 size-3 shrink-0 text-brand-600 sm:size-4" />CV PDF à créer et télécharger</li>

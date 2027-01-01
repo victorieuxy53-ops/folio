@@ -1,6 +1,6 @@
-# Folio — STANDARD gratuit, FOLIO PRO à 5 000 FCFA
+# Folio — STANDARD à 2 000 FCFA, FOLIO PRO à 5 000 FCFA
 
-La création, la modification, le téléchargement du CV et la publication STANDARD sont gratuits. FOLIO PRO coûte 5 000 FCFA en paiement unique pour activer les fonctionnalités PRO et publier. Les sites sont déployés automatiquement sur Vercel. L’administrateur suit toute l'activité depuis `/admin`.
+La création des portfolios STANDARD et PRO est gratuite. STANDARD coûte 2 000 FCFA et PRO 5 000 FCFA, en paiement unique via SasPay, uniquement au moment de la publication. Les sites sont déployés automatiquement sur Vercel. L’administrateur suit toute l'activité depuis `/admin`.
 
 **Pile technique** : Vue 3 + Vite + Tailwind 4 · Supabase (auth, base Postgres, stockage d'images) · une fonction Vercel (`api/publish.ts`).
 
@@ -34,7 +34,7 @@ La création, la modification, le téléchargement du CV et la publication STAND
 5. Pour les juridictions ou formats où Google l’exige, intégrez une plateforme de gestion du consentement certifiée Google avant d’activer les annonces. La bannière locale ne remplace pas une CMP certifiée.
 
 ### 2b. SasPay (paiement)
-Seule l’activation de FOLIO PRO se règle sur la page sécurisée de SasPay (Mobile Money ou carte). Le serveur vérifie le paiement auprès de SasPay avant d’activer PRO. STANDARD est entièrement gratuit et ne déclenche aucun checkout.
+La publication STANDARD et PRO se règle sur la page sécurisée de SasPay (Mobile Money ou carte). Le serveur vérifie chaque paiement auprès de SasPay avant de publier le portfolio ou d’activer PRO.
 1. **Tester** : sur [app.saspay.me](https://app.saspay.me), passez en **Sandbox** (menu du compte ; compte séparé, sans KYC), créez une clé API dans **Développeur** (`sk_test_…`, scope PAYIN ou BOTH) et mettez-la dans `SASPAY_API_KEY`. En bac à sable, le dernier chiffre du numéro décide du résultat : `0` réussit (ex. `0197234560`), `1` échoue, `9` reste en attente.
 2. **Encaisser pour de vrai** : sur le compte Live (KYC validé), créez une clé `sk_live_…`, remplacez `SASPAY_API_KEY` sur Vercel et redéployez. Faites un premier paiement réel.
 3. Les frais suivent le réglage de votre compte SasPay (**Paramètres > Frais**). L'administration affiche le montant net que vous recevez.
@@ -49,7 +49,7 @@ Dans **Vercel > Account Settings > Tokens**, créez un jeton. Si les portfolios 
 3. Déployez.
 
 ### 5. Tarification
-FOLIO STANDARD est entièrement gratuit : création, sauvegarde, modification, téléchargement du CV et publication. Un portfolio PRO peut être créé, enregistré, modifié et prévisualisé gratuitement ; l’activation PRO coûte 5 000 FCFA en paiement unique et permet sa publication, avec le CV téléchargeable et les références. Seule l’activation PRO des utilisateurs ordinaires passe par SasPay. L’administrateur principal désigné ci-dessous bénéficie en plus de l’accès PRO gratuit et illimité.
+La création des portfolios et CV PDF STANDARD est gratuite ; la publication STANDARD coûte 2 000 FCFA en paiement unique. Un portfolio PRO peut être créé, enregistré, modifié et prévisualisé gratuitement ; sa publication coûte 5 000 FCFA en paiement unique et comprend les fonctionnalités PRO, dont un CV téléchargeable et des références. Seul l’administrateur principal désigné ci-dessous bénéficie de la gratuité illimitée sur STANDARD et PRO.
 
 ### 6. Devenir administrateur
 Inscrivez-vous sur votre site, puis exécutez dans Supabase :
@@ -69,7 +69,7 @@ delete from auth.mfa_factors where user_id = (select id from auth.users where em
 ### 7. Privilèges gratuits réservés à l’administrateur principal
 Après `schema.sql` et `folio_pro_activation.sql`, appliquez manuellement `supabase/folio_admin_entitlements.sql`, puis `supabase/folio_admin_primary_only.sql`. La première migration ne crée aucun compte ni rôle et ne modifie aucune ligne de paiement. Elle désigne l’unique profil déjà `role = 'admin'` comme administrateur principal lorsque ce profil est sans ambiguïté. Si plusieurs profils ont déjà le rôle admin, elle s’arrête sans appliquer les changements : identifiez le compte exact dans Supabase avant de désigner explicitement son UUID. La seconde migration réserve les accès RLS globaux et les statistiques Folio à ce compte principal ; les endpoints ambassadeurs conservent leur contrôle admin avec MFA. Les administrateurs futurs ne sont pas désignés automatiquement.
 
-Les privilèges serveur exigent toujours le rôle `admin`, la désignation `is_primary_admin` et une session MFA Supabase de niveau `aal2`. Seul ce compte peut créer sans limite des portfolios STANDARD/PRO, gérer les portfolios des profils Supabase existants et utiliser PRO sans paiement. Le destinataire conserve son propre compte et ses droits ordinaires ; les CV restent rattachés au propriétaire du portfolio. STANDARD est gratuit pour tous ; les utilisateurs ordinaires paient 5 000 FCFA pour activer PRO. L’exception admin ne crée ni paiement ni statut PRO pour les clients.
+Les privilèges serveur exigent toujours le rôle `admin`, la désignation `is_primary_admin` et une session MFA Supabase de niveau `aal2`. Seul ce compte peut créer sans limite des portfolios STANDARD/PRO, gérer les portfolios des profils Supabase existants et publier sans paiement. Le destinataire conserve son propre compte et ses droits ordinaires ; les CV restent rattachés au propriétaire du portfolio. Les autres comptes paient 2 000 FCFA pour publier STANDARD et 5 000 FCFA pour publier PRO. L’exception admin ne crée ni paiement ni statut PRO pour les clients.
 
 Pour autoriser la création PRO avant paiement, appliquez ensuite manuellement `supabase/folio_pro_prepaid_creation.sql`. Elle permet aux utilisateurs authentifiés de lire et modifier uniquement leurs propres portfolios PRO ; l’API continue d’exiger un accès PRO payé (ou le compte administrateur principal vérifié) pour rendre un portfolio public. `folio_ambassador_first_touch.sql` verrouille l’attribution au premier clic serveur ; `folio_ambassador_financial_safety.sql` sérialise les retraits et limite les clics abusifs. Ces migrations locales n’ont pas été exécutées sur votre projet Supabase.
 
@@ -86,7 +86,7 @@ npm run build             # vérification des types + build de production
 | Dossier | Rôle |
 |---|---|
 | `shared/` | Modèle de données et générateur HTML des portfolios, partagés par le navigateur (aperçu en direct) et le serveur (site déployé) |
-| `api/publish.ts` | Vérifie l'utilisateur et son droit d'accès, puis déploie gratuitement le portfolio STANDARD sur Vercel |
+| `api/publish.ts` | Vérifie l'utilisateur et le paiement STANDARD via SasPay, puis déploie sur Vercel |
 | `api/pro.ts`, `api/pro-publish.ts` | Paiement SasPay PRO, création et publication des portfolios PRO |
 | `supabase/folio_admin_entitlements.sql` | Désignation unique et privilèges vérifiés de l’administrateur principal |
 | `src/pages/` | Accueil, connexion, mes portfolios, éditeur, administration |
@@ -95,6 +95,6 @@ npm run build             # vérification des types + build de production
 ## Sécurité
 - Les clients ne peuvent modifier que le contenu et le style. Le statut de paiement, l'URL et le rôle ne sont écrits que par le serveur.
 - `SUPABASE_SERVICE_ROLE_KEY` accepte les clés Supabase `sb_secret_` et les JWT `service_role` legacy ; elle reste exclusivement serveur. `lib/serverSupabase.ts` envoie la clé API dans `apikey`, ajoute un User-Agent serveur et conserve les Bearer JWT des utilisateurs. L’URL et la clé doivent appartenir au même projet. Un contrôle PowerShell lancé avec un User-Agent navigateur peut recevoir `401` avec `sb_secret_` même si la clé fonctionne correctement depuis Node/Vercel.
-- La clé SasPay reste sur le serveur. Seule l’activation PRO est vérifiée auprès de SasPay (statut `SUCCESS`, montant 5 000 XOF) ; STANDARD ne nécessite aucun paiement. L’activation PRO est unique par compte.
+- La clé SasPay reste sur le serveur. Les paiements STANDARD et les activations PRO sont vérifiés auprès de SasPay (statut `SUCCESS` seulement) avant publication ou activation. Un paiement STANDARD est lié au portfolio correspondant et n’est requis qu’une fois ; PRO est une activation unique par compte.
 - Les republications sont espacées d'au moins 30 secondes pour protéger le quota de déploiements Vercel.
 - Tout le texte saisi est échappé et les liens dangereux (`javascript:`, etc.) sont filtrés dans les sites générés.

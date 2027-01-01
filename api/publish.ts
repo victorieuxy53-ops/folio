@@ -1,7 +1,7 @@
 // POST /api/publish { portfolioId, unpublish? }
 // Vérifie la propriété du portfolio, puis publie ou dépublie son site.
 import { type SupabaseClient } from '@supabase/supabase-js'
-import { normalize, PROJECT_PREFIX, type PortfolioRow } from '../shared/portfolio.js'
+import { normalize, PRICE, PROJECT_PREFIX, type PortfolioRow } from '../shared/portfolio.js'
 import { renderPortfolio } from '../shared/render.js'
 import type { AdvertisingConfig } from '../shared/advertising.js'
 import { isPrimaryAdmin } from '../lib/adminAuthorization.js'
@@ -36,6 +36,7 @@ export async function POST(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => ({}))) as {
       portfolioId?: unknown
       unpublish?: unknown
+      resumeCheckout?: unknown
     }
     let portfolioQuery = db.from('portfolios').select('*').eq('id', String(body.portfolioId))
     if (!admin) portfolioQuery = portfolioQuery.eq('user_id', userId)
@@ -60,6 +61,74 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const origin = new URL(request.url).origin
+    if (!portfolio.paid && !admin) {
+      const checkout = await checkoutState(db, portfolio.id)
+      if (!checkout.paid) {
+        if (checkout.pending) {
+          if (body.resumeCheckout === true) {
+            throw new HttpError(402, 'Le paiement est encore en attente de confirmation. Validez-le puis réessayez.')
+          }
+          return Response.json({ checkoutUrl: checkout.pending })
+        }
+        if (body.resumeCheckout === true) {
+          throw new HttpError(402, 'Paiement non confirmé. Relancez la publication pour réessayer.')
+        }
+        const checkoutUrl = await openCheckout(
+          db,
+          ownerId,
+          portfolio,
+          {
+            email: user.email ?? '',
+            name: typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : '',
+          },
+          `${origin}/app/${portfolio.id}?payment=return`,
+        )
+        return Response.json({ checkoutUrl })
+      }
+      if (checkout.paid) {
+        const payment = await verifyPayment(checkout.paid)
+        const { data: existingPayment, error: lookupError } = await db.from('payments')
+          .select('id,portfolio_id').eq('transaction_id', payment.transactionId).maybeSingle()
+        if (lookupError) throw new Error(`Paiement précédent illisible : ${lookupError.message}`)
+        let paymentId = existingPayment?.id
+        let inserted = false
+        if (existingPayment && existingPayment.portfolio_id !== portfolio.id) {
+          throw new HttpError(409, 'Cette transaction est déjà associée à un autre portfolio.')
+        }
+        if (!existingPayment) {
+          const { data: created, error } = await db.from('payments')
+            .insert({
+              user_id: ownerId,
+              portfolio_id: portfolio.id,
+              transaction_id: payment.transactionId,
+              amount: payment.amount,
+            }).select('id').single()
+          if (error) throw new Error(`Paiement précédent non enregistré : ${error.message}`)
+          paymentId = created.id
+          inserted = true
+        }
+        if (paymentId) {
+          const { error } = await db.rpc('record_ambassador_sale', {
+            p_payment_id: paymentId,
+            p_portfolio_id: portfolio.id,
+            p_user_id: ownerId,
+            p_referral_code: null,
+          })
+          if (error) throw new Error(`Commission ambassadeur non enregistrée : ${error.message}`)
+        }
+        if (inserted) {
+          const { error } = await db.from('events').insert({
+            user_id: ownerId,
+            type: 'payment',
+            meta: { slug: portfolio.slug, amount: payment.amount, transaction_id: payment.transactionId },
+          })
+          if (error) throw new Error(`Événement de paiement non enregistré : ${error.message}`)
+        }
+        const { error } = await db.from('portfolios').update({ paid: true })
+          .eq('id', portfolio.id).eq('user_id', ownerId)
+        if (error) throw new Error(`Paiement confirmé non enregistré : ${error.message}`)
+      }
+    }
     if (portfolio.published_at && Date.now() - Date.parse(portfolio.published_at) < 30_000) {
       // Chaque publication consomme un déploiement Vercel (quota quotidien partagé par tous les clients).
       throw new HttpError(429, 'Votre site vient d’être mis à jour. Patientez quelques secondes avant de republier.')
@@ -123,6 +192,83 @@ async function syncPublishedResume(db: SupabaseClient, userId: string, portfolio
   const { error } = await db.from('portfolios').update({ content }).eq('id', portfolio.id).eq('user_id', userId)
   if (error) throw new Error(`CV publié non enregistré : ${error.message}`)
   portfolio.content = content
+}
+
+// --- SasPay (page de paiement hébergée : Mobile Money et carte) ----------------
+
+type Session = { status?: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED'; transaction_id?: string | null }
+
+async function saspay<T>(path: string, body?: object): Promise<T | null> {
+  const key = env('SASPAY_API_KEY')
+  const base = key.startsWith('sk_test_') ? 'https://sandbox-api.saspay.me/api/v1' : 'https://api.saspay.me/api/v1'
+  const res = await fetch(base + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  })
+  if (res.status === 404) return null
+  const json = await res.json().catch(() => ({}))
+  if (res.status === 429) throw new HttpError(429, 'Le service de paiement est très sollicité. Réessayez dans une minute.')
+  if (!res.ok) {
+    const e = json.error ?? json
+    throw new Error(`SasPay ${res.status} ${path} : ${typeof e.message === 'string' ? e.message : JSON.stringify(e)}`)
+  }
+  return (json.success === true ? json.data : json) as T
+}
+
+async function verifyPayment(transactionId: string) {
+  const tx = await saspay<{ status?: string; net_amount?: string; amount?: string; currency?: string }>(`/payments/${encodeURIComponent(transactionId)}/verify/`)
+  if (tx?.status !== 'SUCCESS') throw new HttpError(402, 'Votre paiement n’est pas encore confirmé par l’opérateur. Réessayez dans un instant.')
+  const rawAmount = tx.net_amount ?? tx.amount
+  if (!rawAmount) throw new HttpError(402, 'SasPay n’a pas fourni de montant vérifiable pour cette transaction.')
+  const amount = Number(rawAmount)
+  if (!Number.isFinite(amount) || amount < PRICE) throw new HttpError(402, 'Le montant confirmé ne correspond pas au prix de publication.')
+  if (tx.currency && tx.currency.toUpperCase() !== 'XOF') throw new HttpError(402, 'La devise confirmée ne correspond pas à XOF.')
+  return { transactionId, amount: Math.round(amount) }
+}
+
+type Opened = { checkout_id: string; checkout_url: string }
+
+async function openCheckout(
+  db: SupabaseClient,
+  userId: string,
+  portfolio: PortfolioRow,
+  customer: { email: string; name: string },
+  returnUrl: string,
+) {
+  const session = await saspay<{ id?: string; checkout_url?: string }>('/checkout-sessions/', {
+    amount: PRICE.toFixed(2),
+    currency: 'XOF',
+    description: `Publication du portfolio ${portfolio.slug}`,
+    customer_email: customer.email,
+    customer_name: customer.name || customer.email,
+    return_url: returnUrl,
+    metadata: { portfolio_id: portfolio.id, slug: portfolio.slug },
+  })
+  if (!session?.id || !session.checkout_url?.startsWith('https://')) {
+    throw new Error('SasPay : session de paiement invalide.')
+  }
+  const meta: Opened & { slug: string; portfolio_id: string } = {
+    slug: portfolio.slug,
+    portfolio_id: portfolio.id,
+    checkout_id: session.id,
+    checkout_url: session.checkout_url,
+  }
+  const { error } = await db.from('events').insert({ user_id: userId, type: 'checkout', meta })
+  if (error) throw new Error(`Session de paiement non enregistrée : ${error.message}`)
+  return session.checkout_url
+}
+
+async function checkoutState(db: SupabaseClient, portfolioId: string) {
+  const { data, error } = await db.from('events').select('meta').eq('type', 'checkout').eq('meta->>portfolio_id', portfolioId)
+    .order('id', { ascending: false }).limit(5)
+  if (error) throw new Error(`Sessions de paiement illisibles : ${error.message}`)
+  const opened = (data ?? []).map((e) => e.meta as Opened)
+  const sessions = await Promise.all(opened.map((item) => saspay<Session>(`/checkout-sessions/${encodeURIComponent(item.checkout_id)}/status/`)))
+  return {
+    paid: sessions.find((item) => item?.status === 'PAID' && item.transaction_id)?.transaction_id ?? undefined,
+    pending: opened.find((_, index) => sessions[index]?.status === 'PENDING')?.checkout_url,
+  }
 }
 
 // --- Déploiement Vercel --------------------------------------------------------

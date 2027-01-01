@@ -56,7 +56,7 @@ const page = computed(() => {
 
       <div v-else-if="route.meta.kind === 'terms'" class="mt-8 space-y-5 leading-7 text-zinc-700">
         <p>En utilisant Folio, l’utilisateur s’engage à fournir des informations exactes, licites et à ne pas publier de contenu portant atteinte aux droits de tiers.</p>
-        <p>FOLIO STANDARD est gratuit, de sa création à sa publication. FOLIO PRO coûte 5 000 FCFA en paiement unique pour l’activation des fonctionnalités PRO. Les paiements PRO sont confirmés par SasPay.</p>
+        <p>La création et l’aperçu de FOLIO STANDARD sont gratuits ; sa publication coûte 2 000 FCFA en paiement unique. FOLIO PRO coûte 5 000 FCFA en paiement unique. Les paiements sont confirmés par SasPay.</p>
         <p>Le programme ambassadeur est soumis aux règles affichées dans l’espace participant. Les commissions ne sont créditées qu’après une vente réellement confirmée.</p>
         <p>Les conditions finales, politiques de remboursement, responsabilités et règles de résiliation doivent être validées avec les informations légales de l’entreprise.</p>
       </div>
